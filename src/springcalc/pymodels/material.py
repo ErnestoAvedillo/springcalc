@@ -28,7 +28,7 @@ def get_materials_dataframe() -> pd.DataFrame:
     try:
         df = pd.read_csv(csv_path)
         # Strip whitespace from all text columns
-        for col in df.select_dtypes(include=['object']).columns:
+        for col in df.select_dtypes(include=['object', 'str']).columns:
             df[col] = df[col].astype(str).str.strip()
         return df
     except Exception as e:
