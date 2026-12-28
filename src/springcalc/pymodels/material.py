@@ -10,6 +10,10 @@ from pint import Quantity
 from .units import ureg
 
 
+# Names misspelled in earlier versions, still accepted in saved springs
+RENAMED_MATERIALS = {"FDCr": "FDCrV", "VFDSiCr": "FDSiCr"}
+
+
 def get_material_dir() -> str:
     """Get the directory where materials.csv and RMa_file tables live"""
     current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -60,6 +64,8 @@ class Material(BaseModel):
         """Validate that the material name is in the
         list of available materials"""
         available_materials = get_available_materials()
+        if v not in available_materials:
+            v = RENAMED_MATERIALS.get(v, v)
         if v not in available_materials:
             err_msg = f'Material "{v}" is not valid. \n'
             err_msg += f'Available materials: {", ".join(available_materials)}'

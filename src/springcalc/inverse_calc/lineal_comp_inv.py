@@ -11,7 +11,7 @@ rate, and is solved for so the rate always matches exactly). So the search is
 over the standard wire diameter series (DIAMETRO_TOLERANCIAS.csv): for each
 wire diameter, the mean diameter that hits the target safety factor is found
 by 1-D root finding, since the safety factor is monotonic in the mean
-diameter (through the spring index) for indices away from the C=4 asymptote.
+diameter for any spring index C above 1.87.
 Among the wire diameters that can reach the target, the design whose safety
 factor is nearest to target is kept, tie-broken by the spring index closest
 to the middle of spring_index_bounds.
@@ -318,8 +318,9 @@ class CompressionSpringInverseDesigner:
         spring_index_bounds), via 1-D root finding. Root finding works here
         because the safety factor is monotonic in mean diameter: a bigger
         mean diameter raises the stress (through the D in tau = 8*D*F*Kw/
-        (pi*d^3)) and thus lowers the safety factor, away from the C=4
-        asymptote where the Wahl factor blows up."""
+        (pi*d^3)) and thus lowers the safety factor. The Wahl factor Kw
+        decreases with the diameter, but more slowly than D grows for any
+        spring index C above 1.87 (it only blows up at C=1)."""
         c_lo, c_hi = self.spring_index_bounds
         d_lo, d_hi = c_lo * wire_diameter_mm, c_hi * wire_diameter_mm
 

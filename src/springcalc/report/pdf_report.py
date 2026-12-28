@@ -321,11 +321,14 @@ class SpringPDFReport(BasePDFReport):
             ["Minimum stress", _with_unit(stresses["stress_min"], "MPa")],
             ["Maximum load", _with_unit(stresses["load_max"], "N")],
             ["Minimum load", _with_unit(stresses["load_min"], "N")],
-            ["Corrected fatigue limit (Se)", _with_unit(analysis["strengths"]["Se_MPa"], "MPa")],
-            ["Corrected fatigue strength (Sf)", _with_unit(analysis["strengths"]["Sf_MPa"], "MPa")],
+            ["Fatigue strength from", analysis["source"]],
+            ["Allowable upper stress from zero", _with_unit(analysis["limits"]["upper_at_zero_MPa"], "MPa")],
+            ["Upper stress limit", _with_unit(analysis["limits"]["upper_max_MPa"], "MPa")],
             ["Safety factor", _fmt(analysis["safety_factor"], 2)],
         ]
         elements.append(self._styled_table(rows))
+        for warning in analysis["warnings"]:
+            elements.append(Paragraph(f"Note: {warning}", self.styles["Normal"]))
         return elements
 
     def _build_story(self):

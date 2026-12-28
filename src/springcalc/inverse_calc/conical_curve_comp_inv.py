@@ -36,9 +36,9 @@ cumulative deformation), so it is a faithful simulation of this specific
 It's used only inside the search; the returned design is still built and
 verified with the real, general CompressionSpringGeneral machinery, so
 everything reported to the caller comes from the unmodified library code.
-The optimizer's continuous wire diameter is snapped to the nearest standard
-size and the remaining parameters are locally re-fit around it before that
-final build.
+The optimizer's continuous wire diameter is then replaced by the best of the
+nearest standard sizes, re-fitting the remaining parameters for each one at
+the final resolution.
 """
 from dataclasses import dataclass
 from typing import Optional
@@ -54,10 +54,15 @@ from .lineal_comp_inv import _shear_stress
 from ..lineal.constants import COMPRESSION_SPRING_END_TYPES
 from ..lineal.constants import OPEN_GROUND
 from ..lineal.generic_compression import CompressionSpringGeneral
+from ..lineal.generic_lineal import CoilContact
 from ..lineal.goodman import GoodmanAnalyzer, GoodmanData
 from ..pymodels.material import Material
 from ..pymodels.units import ureg
 from ..pymodels.wire_characteristics import get_standard_wire_diameters
+
+
+# Minimum margin over the solid length at the shortest length of the curve
+SOLID_CLEARANCE_MM = 0.1
 
 
 @dataclass
@@ -107,7 +112,7 @@ def _theta_h_closed_form(pitch_start_mm: float, pitch_end_mm: float, free_length
         # theta_max is theta(free_length_mm) from the closed form; thetas is
         # then sampled uniformly in the winding angle (not in z), matching
         # how the general (fsolve-based) method discretizes, so downstream
-        # per-turn indexing (points_per_turn) lines up the same way.
+        # contact detection (CoilContact) works the same way.
         theta_max = (2 * np.pi / slope) * np.log(pitch_end_mm / pitch_start_mm)
         thetas = np.linspace(0.0, theta_max, num_points)
         zs = (pitch_start_mm / slope) * (np.exp(slope * thetas / (2 * np.pi)) - 1.0)
@@ -120,10 +125,12 @@ def _theta_h_closed_form(pitch_start_mm: float, pitch_end_mm: float, free_length
 def _fast_progressive_compression(wire_diameter_mm: float, diameter_start_mm: float, diameter_end_mm: float,
                                   pitch_start_mm: float, pitch_end_mm: float, free_length_mm: float,
                                   shear_modulus_mpa: float, max_deflection_mm: float,
-                                  steps: int, num_points: int) -> tuple:
+                                  steps: int, num_points: int, stop_at_mm: float = np.inf) -> tuple:
     """Same contact-aware stepping algorithm as VariableLinealSpring.
     simulate_progressive_compression, but fed a closed-form (thetas, zs_free)
-    instead of one numerically solved per point -- see module docstring."""
+    instead of one numerically solved per point -- see module docstring.
+    `stop_at_mm` ends the simulation at the first step reaching that
+    deflection, without changing the size of the steps."""
     # Discretize the coil into num_points winding-angle samples using the
     # closed-form theta<->z mapping (no per-point fsolve, see module
     # docstring), and get each sample's local diameter/radius from the
@@ -132,11 +139,7 @@ def _fast_progressive_compression(wire_diameter_mm: float, diameter_start_mm: fl
     diameters = diameter_start_mm + (diameter_end_mm - diameter_start_mm) * zs_free / free_length_mm
     radii = diameters / 2.0
 
-    # How many discretization points make up one full turn (2*pi of winding
-    # angle), used below to compare each point against the point exactly one
-    # turn above it -- i.e. the coil surface it would collide with.
-    dtheta = thetas[1] - thetas[0] if len(thetas) > 1 else 1.0
-    points_per_turn = max(int(round((2 * np.pi) / dtheta)), 1) if dtheta > 0 else num_points
+    contact = CoilContact(thetas, radii, wire_diameter_mm)
 
     # Step the spring down from free length in fixed deflection increments,
     # tracking cumulative axial displacement per point (delta_y) and the
@@ -154,29 +157,7 @@ def _fast_progressive_compression(wire_diameter_mm: float, diameter_start_mm: fl
         # the coil one turn above it, or because it has bottomed out on the
         # floor. Both conditions are re-evaluated every step since contact
         # progresses gradually up the taper as deflection increases.
-        is_active = np.ones_like(thetas)
-        for i in range(len(thetas) - points_per_turn):
-            i_sup = i + points_per_turn
-            # Actual (post-deformation) axial gap between this point and the
-            # point one turn above it.
-            z_inf_actual = zs_free[i] - delta_y[i]
-            z_sup_actual = zs_free[i_sup] - delta_y[i_sup]
-            pz_actual = abs(z_sup_actual - z_inf_actual)
-            # Radial offset between the two coils at this location (nonzero
-            # because the diameter tapers along the spring).
-            delta_r = abs(radii[i_sup] - radii[i])
-            if delta_r < wire_diameter_mm:
-                # Two coils of finite wire thickness with a radial offset
-                # delta_r can approach only until their centerlines are
-                # wire_diameter_mm apart in 3-D (oblique contact); the axial
-                # component of that minimum separation is this pz_limit
-                # (Pythagoras: wire_diameter_mm^2 = delta_r^2 + pz_limit^2).
-                pz_limit = np.sqrt(max(wire_diameter_mm**2 - delta_r**2, 0.0))
-                if pz_actual <= pz_limit:
-                    # Contact reached: freeze every point from i to i_sup
-                    # (the whole turn between the two contacting points),
-                    # since it can no longer accept further axial deflection.
-                    is_active[i:i_sup + 1] = 0.0
+        is_active = np.where(contact.locked(zs_free - delta_y), 0.0, 1.0)
 
         # Floor contact: any point (other than the fixed end at index 0)
         # that has been pushed to or past z=0 has bottomed out and stops
@@ -216,6 +197,8 @@ def _fast_progressive_compression(wire_diameter_mm: float, diameter_start_mm: fl
 
         deflection_history.append(step * deflection_step)
         force_history.append(current_force)
+        if step * deflection_step >= stop_at_mm:
+            break
         if k_inst == float('inf'):
             # Every point has gone rigid (fully solid-packed or floored):
             # further deflection is impossible, so the simulation stops
@@ -486,7 +469,8 @@ class ConicalCurveCompressionSpringInverseDesigner:
         try:
             deflection, force = _fast_progressive_compression(
                 wire_diameter_mm, diameter_start_mm, diameter_end_mm, pitch_start_mm, pitch_end_mm,
-                free_length_mm, self.shear_modulus_mpa, free_length_mm, steps, num_points)
+                free_length_mm, self.shear_modulus_mpa, free_length_mm, steps, num_points,
+                stop_at_mm=float(self.target_displacement.max()))
             # Resample the simulated curve at the target's own displacement
             # points (curves may be discretized differently / have unequal
             # length) so the RMSE compares like-for-like.
@@ -504,19 +488,16 @@ class ConicalCurveCompressionSpringInverseDesigner:
             rmse = float(np.sqrt(np.mean((predicted_load - self.target_load) ** 2)))
             norm_rmse = rmse / self._target_load_scale
 
-            # Critical-section stress at the shortest (max target load) and
-            # longest (min target load) working lengths, using the local
-            # diameter and the load read off the simulated curve there --
-            # matching how CompressionSpringGeneral.calculate_stress_at_
-            # position evaluates it (see module docstring).
+            # Stress of the largest coil (the critical one, as every coil
+            # carries the same force) at the shortest and longest working
+            # lengths, with the loads read off the simulated curve --
+            # matching CompressionSpringGeneral.calculate_stress_at_position.
             length_hi = free_length_mm - float(self.target_displacement.max())
-            length_lo = free_length_mm - float(self.target_displacement.min())
             load_hi = float(np.interp(self.target_displacement.max(), deflection, force)) + pretension_offset
             load_lo = float(np.interp(self.target_displacement.min(), deflection, force)) + pretension_offset
-            diameter_hi = diameter_start_mm + (diameter_end_mm - diameter_start_mm) * length_hi / free_length_mm
-            diameter_lo = diameter_start_mm + (diameter_end_mm - diameter_start_mm) * length_lo / free_length_mm
-            stress_hi = _shear_stress(diameter_hi, wire_diameter_mm, load_hi)
-            stress_lo = _shear_stress(diameter_lo, wire_diameter_mm, load_lo)
+            diameter_max = max(diameter_start_mm, diameter_end_mm)
+            stress_hi = _shear_stress(diameter_max, wire_diameter_mm, load_hi)
+            stress_lo = _shear_stress(diameter_max, wire_diameter_mm, load_lo)
             safety_factor = self._analyzer(wire_diameter_mm).calculate_safety_factor(stress_hi, stress_lo)
             safety_factor_error = abs(safety_factor - self.safety_factor_target)
 
@@ -524,7 +505,12 @@ class ConicalCurveCompressionSpringInverseDesigner:
             diameter_spread = abs(diameter_start_mm - diameter_end_mm)
             fully_telescoped = diameter_spread >= nr_coils * wire_diameter_mm
             solid_length_mm = wire_diameter_mm if fully_telescoped else nr_coils * wire_diameter_mm
-            violation = _solid_length_violation(solid_length_mm, self.max_solid_length_mm)
+            # The spring must also be longer than solid at the end of the curve,
+            # or the final design could not be loaded at that position.
+            solid_limit = length_hi - SOLID_CLEARANCE_MM
+            if self.max_solid_length_mm is not None:
+                solid_limit = min(solid_limit, self.max_solid_length_mm)
+            violation = _solid_length_violation(solid_length_mm, solid_limit)
             if violation is not None:
                 return violation
             penalty = self._geometry_penalty(wire_diameter_mm, diameter_start_mm, diameter_end_mm,
@@ -561,27 +547,34 @@ class ConicalCurveCompressionSpringInverseDesigner:
         result = differential_evolution(
             lambda x: self._evaluate(x, self.search_num_points, self.search_steps),
             bounds, maxiter=self.maxiter, popsize=self.popsize, seed=self.seed,
+            polish=False,  # the refinement below does it
         )
         (wire_diameter_mm, free_length_mm, diameter_start_mm,
          diameter_end_mm, pitch_start_mm, pitch_end_mm) = result.x
 
-        # Snap to a manufacturable wire diameter, then locally re-fit the
-        # remaining continuous parameters around it.
-        standard_diameters = get_standard_wire_diameters()
-        wire_diameter_mm = min(standard_diameters, key=lambda d: abs(d - wire_diameter_mm))
-
-        def objective_fixed_diameter(y):
-            return self._evaluate([wire_diameter_mm, *y], self.search_num_points, self.search_steps)
+        # Try the nearest manufacturable wire diameter and the sizes on either
+        # side of it: the nearest one is not always the best, and may not even
+        # allow a valid spring.
+        sizes = sorted(get_standard_wire_diameters())
+        nearest = min(range(len(sizes)), key=lambda i: abs(sizes[i] - wire_diameter_mm))
+        lower, upper = self.wire_diameter_bounds
+        options = [d for d in sizes[max(nearest - 1, 0):nearest + 2] if lower <= d <= upper] or [sizes[nearest]]
 
         # Local polish (Nelder-Mead) recovers the fit quality lost by
         # snapping the diameter to a discrete standard size, by re-optimizing
         # the remaining continuous parameters (free length, taper, pitch)
         # around the differential_evolution result.
-        refined = minimize(objective_fixed_diameter,
-                           x0=[free_length_mm, diameter_start_mm, diameter_end_mm, pitch_start_mm, pitch_end_mm],
-                           method='Nelder-Mead', bounds=bounds[1:])
-        if refined.success:
-            free_length_mm, diameter_start_mm, diameter_end_mm, pitch_start_mm, pitch_end_mm = refined.x
+        # It runs at the final resolution: close to solid the force rises so
+        # steeply that a coarse grid can make a bad design look good.
+        def refine(diameter_mm):
+            return minimize(lambda y: self._evaluate([diameter_mm, *y], self.final_num_points, self.final_steps),
+                            x0=[free_length_mm, diameter_start_mm, diameter_end_mm, pitch_start_mm, pitch_end_mm],
+                            method='Nelder-Mead', bounds=bounds[1:])
+
+        refined = {d: refine(d) for d in options}
+        wire_diameter_mm = min(options, key=lambda d: refined[d].fun)
+        (free_length_mm, diameter_start_mm, diameter_end_mm,
+         pitch_start_mm, pitch_end_mm) = refined[wire_diameter_mm].x
 
         # From here on, everything is computed with the real, general,
         # contact-aware CompressionSpringGeneral (final_num_points/

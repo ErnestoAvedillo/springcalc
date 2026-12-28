@@ -53,7 +53,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.optimize import differential_evolution, minimize
 
 from .conical_curve_comp_inv import CompressionCurveRequirements, load_target_curve
-from .conical_curve_comp_inv import _optional_mm, _solid_length_violation, check_max_solid_length
+from .conical_curve_comp_inv import SOLID_CLEARANCE_MM, _optional_mm, _solid_length_violation, check_max_solid_length
 from .lineal_comp_inv import _shear_stress
 from ..lineal.constants import COMPRESSION_SPRING_END_TYPES
 from ..lineal.constants import OPEN_GROUND
@@ -270,10 +270,14 @@ class GeneralCompressionSpringInverseDesigner:
             diameter_spread_mm = float(diameter_control_mm.max() - diameter_control_mm.min())
             fully_telescoped = diameter_spread_mm >= nr_coils * wire_diameter_mm
             solid_length_mm = wire_diameter_mm if fully_telescoped else nr_coils * wire_diameter_mm
-            violation = _solid_length_violation(solid_length_mm, self.max_solid_length_mm)
+            # The spring must also be longer than solid at the end of the curve
+            length_hi = free_length_mm - float(self.target_displacement.max())
+            solid_limit = length_hi - SOLID_CLEARANCE_MM
+            if self.max_solid_length_mm is not None:
+                solid_limit = min(solid_limit, self.max_solid_length_mm)
+            violation = _solid_length_violation(solid_length_mm, solid_limit)
             if violation is not None:
                 return violation
-            length_hi = free_length_mm - float(self.target_displacement.max())
             penalty = self._geometry_penalty(wire_diameter_mm, diameter_control_mm, pitch_control_mm,
                                              nr_coils, solid_length_mm, length_hi)
             if penalty > 5.0:
@@ -295,26 +299,16 @@ class GeneralCompressionSpringInverseDesigner:
             rmse = float(np.sqrt(np.mean((predicted_load - self.target_load) ** 2)))
             norm_rmse = rmse / self._target_load_scale
 
-            # Critical-section stress at the shortest and longest working
-            # lengths, using the local diameter there and the load read off
-            # the simulated curve -- the same convention
-            # CompressionSpringGeneral.calculate_stress_at_position uses
-            # (evaluating f_mean_diameter directly at the working length).
-            length_lo = free_length_mm - float(self.target_displacement.min())
+            # Stress of the largest coil at the shortest and longest working
+            # lengths, with the loads read off the simulated curve -- the same
+            # convention CompressionSpringGeneral.calculate_stress_at_position
+            # uses.
             load_hi = float(np.interp(self.target_displacement.max(), deflection, force)) + pretension_offset
             load_lo = float(np.interp(self.target_displacement.min(), deflection, force)) + pretension_offset
-            diameter_hi = float(spring.f_mean_diameter(length_hi * ureg.mm).to('mm').magnitude)
-            diameter_lo = float(spring.f_mean_diameter(length_lo * ureg.mm).to('mm').magnitude)
-            stress_hi = _shear_stress(diameter_hi, wire_diameter_mm, load_hi)
-            stress_lo = _shear_stress(diameter_lo, wire_diameter_mm, load_lo)
-            # GoodmanAnalyzer.calculate_safety_factor returns a dimensionless
-            # pint Quantity despite its float type hint; float() it before it
-            # reaches differential_evolution's objective. Left as a Quantity,
-            # it forces scipy's population energy array to dtype=object,
-            # which silently turns every per-generation numpy op (sorting,
-            # best-selection) into slow Python-level pint arithmetic --
-            # observed to inflate this search from seconds to minutes.
-            safety_factor = float(self._analyzer(wire_diameter_mm).calculate_safety_factor(stress_hi, stress_lo))
+            diameter_max = float(spring.f_mean_diameter(spring.largest_coil_height()).to('mm').magnitude)
+            stress_hi = _shear_stress(diameter_max, wire_diameter_mm, load_hi)
+            stress_lo = _shear_stress(diameter_max, wire_diameter_mm, load_lo)
+            safety_factor = self._analyzer(wire_diameter_mm).calculate_safety_factor(stress_hi, stress_lo)
             safety_factor_error = abs(safety_factor - self.safety_factor_target)
 
             return norm_rmse + self.safety_factor_weight * safety_factor_error + penalty
@@ -374,10 +368,11 @@ class GeneralCompressionSpringInverseDesigner:
                            x0=[free_length_mm, *diameter_control_mm, *pitch_control_mm],
                            method='Nelder-Mead', bounds=bounds[1:],
                            options={'maxiter': self.polish_maxiter, 'maxfev': self.polish_maxiter})
-        if refined.success:
-            free_length_mm = float(refined.x[0])
-            diameter_control_mm = np.asarray(refined.x[1:1 + n], dtype=float)
-            pitch_control_mm = np.asarray(refined.x[1 + n:1 + 2 * n], dtype=float)
+        # Nelder-Mead never ends worse than it starts, so the result is also
+        # used when it stops at polish_maxiter (refined.success is False then).
+        free_length_mm = float(refined.x[0])
+        diameter_control_mm = np.asarray(refined.x[1:1 + n], dtype=float)
+        pitch_control_mm = np.asarray(refined.x[1 + n:1 + 2 * n], dtype=float)
 
         # From here on, everything is computed with the real, general,
         # contact-aware CompressionSpringGeneral (final_num_points/

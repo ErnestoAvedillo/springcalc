@@ -15,7 +15,7 @@ from pint import Quantity
 from springcalc.pymodels.units import ureg
 from pydantic import ConfigDict, field_validator
 import matplotlib
-from .goodman import GoodmanData, GoodmanAnalyzer
+from .goodman import analyze_spring
 from .plotting import interactive_backend
 matplotlib.use('Agg')
 
@@ -499,8 +499,8 @@ class TorsionSpring(WireCharacteristics):
             self.stress_position = self.calculate_stress(self.torque_position)
         else:
             self.torque_position = torque
-            self.angle_travel = self.torque_position / self.spring_constant
-            self.stress_position = self.calculate_stress(self.angle_travel)
+            self.angle_travel = (self.torque_position / self.spring_constant).to('degree')
+            self.stress_position = self.calculate_stress(self.torque_position)
         self.angle_position = self.free_angle - self.angle_travel
         new_tangency_angle = self.tangency_angle + self.angle_travel
         new_mean_diameter = (4 * (self.body_wire_length ** 2 - self.pitch ** 2) /
@@ -552,37 +552,7 @@ class TorsionSpring(WireCharacteristics):
         loaded in bending. Returns a dictionary containing the base64 image,
         analysis, and calculated stresses, or an 'error'/'traceback' pair."""
         try:
-            if not self.positions.positions:
-                raise ValueError("No load positions available for Goodman analysis")
-
-            stress_max = self.get_stress_max()
-            stress_min = self.get_stress_min()
-
-            goodman_data = GoodmanData(
-                material=self.material,
-                wire_diameter=self.wire_diameter,
-                load_type='flexion',
-                number_cycles=int(self.number_cycles)
-            )
-
-            analyzer = GoodmanAnalyzer(goodman_data, shot_peening=self.shot_peening)
-            if show:
-                analyzer.plot_diagram(sigma_max=stress_max, sigma_min=stress_min)
-                return
-
-            image_b64 = analyzer.get_diagram_image(sigma_max=stress_max, sigma_min=stress_min)
-            analysis = analyzer.get_analysis_summary(stress_max, stress_min)
-
-            return {
-                'image': image_b64,
-                'analysis': analysis,
-                'stresses': {
-                    'stress_max': round(stress_max, 2),
-                    'stress_min': round(stress_min, 2),
-                    'load_max': round(self.get_load_max(), 2),
-                    'load_min': round(self.get_load_min(), 2)
-                }
-            }
+            return analyze_spring(self, 'flexion', show=show)
         except Exception as e:
             tb = traceback.format_exc()
             print(f"Error creating Goodman diagram in TorsionSpring: {e}\n{tb}")

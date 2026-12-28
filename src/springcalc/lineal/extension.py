@@ -7,7 +7,8 @@ import matplotlib
 from matplotlib import pyplot as plt
 from matplotlib.patches import Circle
 from .constants import WAHL_FACTOR_CONSTANTS, EXTENSION_SPRING_END_TYPES
-from .goodman import Goodman, GoodmanData, GoodmanAnalyzer
+from .diameter_change import extended_mean_diameter
+from .goodman import Goodman, analyze_spring
 from ..pymodels.material import Material
 from .lineal import LinealSpring, TENSION
 from pint import Quantity
@@ -16,6 +17,9 @@ from pydantic import field_validator
 from .plotting import interactive_backend
 
 matplotlib.use('Agg')
+
+FATIGUE_NOTE = ("DIN EN 13906-2 gives no fatigue strength for extension springs. The safety factor is the one "
+                "of the coils only: the hooks usually break first, so check the spring with tests.")
 
 
 class ExtensionSpring(LinealSpring):
@@ -317,14 +321,12 @@ class ExtensionSpring(LinealSpring):
             raise ValueError(f"Error calculating stress at position {load}: {e}")
 
     def calculate_outer_diameter_at_position(self, length: float):
+        """Outer diameter of the coils, which get narrower when extended."""
         self.position_length = length
-        extension = self.position_length - self.free_length
-        outer_diameter = (
-            self.mean_diameter
-            + self.wire_diameter
-            - self.mean_diameter * self.material.poisson_coef * extension / self.free_length
-        )
-        return outer_diameter
+        pitch, mean = (value.to('mm').magnitude for value in (self.pitch, self.mean_diameter))
+        extension = (self.position_length - self.free_length).to('mm').magnitude
+        extended = extended_mean_diameter(mean, pitch, pitch + extension / float(self.nr_active_coils))
+        return float(extended) * ureg.mm + self.wire_diameter
 
     def add_load_position(self, length: float):
         try:
@@ -527,41 +529,7 @@ class ExtensionSpring(LinealSpring):
 
     def create_goodman_diagram(self, show=False):
         try:
-            stress_max = self.get_stress_max()
-            stress_min = self.get_stress_min()
-
-            goodman_data = GoodmanData(
-                material=self.material,
-                wire_diameter=self.wire_diameter,
-                load_type="torsion",
-                number_cycles=int(self.number_cycles),
-            )
-
-            analyzer = GoodmanAnalyzer(goodman_data, shot_peening=self.shot_peening)
-            if show:
-                analyzer.plot_diagram(stress_max, stress_min, show_plot=True)
-                return
-
-            fig = analyzer.plot_diagram(stress_max, stress_min, show_plot=False)
-
-            buf = io.BytesIO()
-            fig.savefig(buf, format="png", dpi=100, bbox_inches="tight")
-            buf.seek(0)
-            image_b64 = base64.b64encode(buf.getvalue()).decode()
-            plt.close(fig)
-
-            analysis = analyzer.get_analysis_summary(stress_max, stress_min)
-
-            return {
-                "image": image_b64,
-                "analysis": analysis,
-                "stresses": {
-                    "stress_max": round(stress_max, 2),
-                    "stress_min": round(stress_min, 2),
-                    "load_max": round(self.get_load_max(), 2),
-                    "load_min": round(self.get_load_min(), 2),
-                },
-            }
+            return analyze_spring(self, 'torsion', show=show, notes=(FATIGUE_NOTE,))
         except Exception as e:
             tb = traceback.format_exc()
             print(f"Error creating Goodman diagram in ExtensionSpring: {e}\n{tb}")
@@ -614,4 +582,5 @@ class ExtensionSpring(LinealSpring):
         )
         stress_min = self.get_stress_min()
         stress_max = self.get_stress_max()
+        goodman_diagram.warnings.append(FATIGUE_NOTE)
         return goodman_diagram.get_analysis_summary(stress_max, stress_min)

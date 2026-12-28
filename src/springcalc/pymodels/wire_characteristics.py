@@ -1,6 +1,7 @@
 from pydantic import BaseModel, field_validator, model_validator, ConfigDict
 from .material import Material
 import os
+import warnings
 from pandas import read_csv
 from pint import Quantity
 from .units import ureg
@@ -47,17 +48,23 @@ def get_wire_tolerance(wire_diameter: float) -> float:
         print(f"Error getting tolerance: {e}")
         return 0.1  # Default value
 
+def has_RMa_table(material) -> bool:
+    """Whether the tensile strength of the material is known."""
+    return bool(material.RMa_file) and os.path.exists(
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'material', material.RMa_file))
+
+
 def get_RMa_range(material, wire_diameter: float) -> tuple:
     """Get the RMa range for a given material and wire diameter"""
+    if not has_RMa_table(material):
+        warnings.warn(f"There is no strength table for {material.material_name}: a tensile strength "
+                      "of 1000 to 1200 MPa is assumed. Register the material with RMa_data to avoid it.")
+        return (1000.0, 1200.0)  # Default values
     try:
         wire_diameter_mm = _diameter_to_mm_value(wire_diameter)
         current_dir = os.path.dirname(os.path.abspath(__file__))
         material_dir = os.path.join(os.path.dirname(current_dir), 'material')
         file = os.path.join(material_dir, material.RMa_file)
-
-        if not os.path.exists(file):
-            print(f"RMa file not found: {file}")
-            return (1000.0, 1200.0)  # Default values
 
         df = read_csv(file)
         df.columns = df.columns.str.strip()  # Strip whitespace from column names

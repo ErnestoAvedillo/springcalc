@@ -18,6 +18,8 @@ wheels/
 *.out
 *.pdf
 !docs/*.pdf
+# Copyrighted standards, never to be published
+source_docs/
 *.png
 *.gif
 launch.json

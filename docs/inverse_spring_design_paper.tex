@@ -31,8 +31,8 @@ factor as closely as possible. The search exploits two structural facts:
 (i) for a fixed pair of load points the wire stress depends only on the
 wire and mean diameters, so the number of coils can always be chosen
 after the fact to hit the rate exactly; and (ii) for fixed wire diameter,
-the fatigue safety factor is monotonic in the mean diameter away from the
-spring-index singularity at $C=4$, so it may be inverted by one-dimensional
+the fatigue safety factor decreases monotonically with the mean diameter
+for any practical spring index, so it may be inverted by one-dimensional
 root finding. The outer loop is a brute-force scan over a discrete
 standard wire-diameter series, each of whose candidates is validated
 against buildability constraints (minimum coil count, non-bottoming solid
@@ -156,18 +156,23 @@ $F_{\mathrm{hi}}, F_{\mathrm{lo}}$ to obtain the operating stress range
 
 \subsection{Fatigue safety factor}
 
-Given a Goodman fatigue model for the material (endurance limit,
-ultimate strength, cycle count, and optional shot-peening correction),
-the safety factor is a function
+The strength of the wire is described by an envelope with three
+parameters: the allowable upper stress $S_0$ of a cycle that starts from
+zero, the slope $\mu$, and the stress limit $S_{\lim}$. They depend on the
+material, the wire diameter, the number of cycles and the shot peening, but
+not on $D$. They come from the diagrams of DIN EN 13906-1 where there is one
+for the wire, and from the modified Goodman criterion otherwise, as
+described in \cite{companion}. The safety factor is the factor by which the
+whole cycle can grow before it reaches the envelope:
 \begin{equation}
-n_f = n_f(\tau_{\mathrm{hi}}, \tau_{\mathrm{lo}}) ,
+n_f(\tau_{\mathrm{hi}}, \tau_{\mathrm{lo}}) =
+\min\!\left(\frac{S_0}{\tau_{\mathrm{hi}} - \mu\,\tau_{\mathrm{lo}}},\;
+\frac{S_{\lim}}{\tau_{\mathrm{hi}}}\right).
 \label{eq:safety-factor-def}
 \end{equation}
-computed from the mean and alternating components
-$\tau_m = (\tau_{\mathrm{hi}}+\tau_{\mathrm{lo}})/2$,
-$\tau_a = (\tau_{\mathrm{hi}}-\tau_{\mathrm{lo}})/2$
-against the modified-Goodman line, as in the companion compression-spring
-model. Composing with Eq.~\eqref{eq:stress-extremes} gives the safety
+Beyond the thickest wire or the longest life of the diagrams, it is the
+lower of the values given by the two sources.
+Composing with Eq.~\eqref{eq:stress-extremes} gives the safety
 factor purely as a function of the two free diameters,
 \begin{equation}
 n_f = n_f(D,d) .
@@ -230,17 +235,25 @@ candidate $d$.
 
 \begin{proposition}[Monotonicity]
 \label{prop:monotonic}
-For fixed $d$, the stress $\tau(D,d,F)$ of Eq.~\eqref{eq:stress} is
-increasing in $D$ away from the singular spring index $C=4$ (where $K_W$
-diverges), since both the explicit factor $D$ and the Wahl factor
-$K_W(D/d)$ increase with $D$ in this regime. Consequently the safety
-factor $n_f(D,d)$, which decreases with increasing operating stresses, is
-monotonically decreasing in $D$ over any spring-index interval bounded
-away from $C=4$.
+For fixed $d$, the safety factor $n_f(D,d)$ is strictly decreasing in $D$
+for every spring index $C = D/d > 1+\tfrac{\sqrt3}{2} \approx 1.87$.
 \end{proposition}
 
+\begin{proof}
+By Eq.~\eqref{eq:stress}, $\tau = \dfrac{8F}{\pi d^2}\,g(C)$ with
+\begin{equation}
+g(C) = C\,K_W(C) = \frac{4C^2-C}{4C-4} + 0.615, \qquad
+g'(C) = \frac{4C^2-8C+1}{4(C-1)^2} .
+\end{equation}
+The larger root of the numerator is $C = 1+\sqrt3/2$, so $g$ is increasing
+above it: the Wahl factor decreases with $C$, but more slowly than $C$
+grows. Both stresses are proportional to $g(C)$, and
+Eq.~\eqref{eq:safety-factor-def} is homogeneous of degree $-1$ in them.
+Hence $n_f(D,d)$ is proportional to $1/g(D/d)$.
+\end{proof}
+
 \begin{corollary}
-On an index bracket $[C_{\min},C_{\max}]$ not containing $C=4$, with
+On an index bracket $[C_{\min},C_{\max}]$ with $C_{\min} > 1.87$ and
 corresponding diameter bracket $[D_{\min},D_{\max}] = [C_{\min}d,\,
 C_{\max}d]$, Eq.~\eqref{eq:target-equation} may be solved for $D$ by
 standard bracketed root-finding (e.g.\ Brent's method) whenever
@@ -375,13 +388,20 @@ The inverse design problem — four unknown geometric parameters
 constrained by one rate equation and one fatigue-safety target —
 decomposes cleanly because the rate equation is linear in the coil count
 (Eq.~\eqref{eq:active-coils}) and the fatigue constraint is monotonic in
-the mean diameter for fixed wire diameter away from the $C=4$
-singularity (Proposition~\ref{prop:monotonic}). This reduces a nominally
+the mean diameter for fixed wire diameter, for any practical spring index
+(Proposition~\ref{prop:monotonic}). This reduces a nominally
 under-determined nonlinear system to a finite family of independent
 scalar root-finding problems indexed by a discrete standard wire-diameter
 series, each screened by simple geometric buildability inequalities
 (Eqs.~\eqref{eq:min-coils}, \eqref{eq:no-bottom},
 \eqref{eq:pitch-constraint}) before the closest-to-target candidate is
 selected by Eq.~\eqref{eq:selection-rule}.
+
+\begin{thebibliography}{9}
+\bibitem{companion}
+\emph{A Mathematical Model for Variable-Geometry Helical Compression
+Springs with Contact-Aware Stiffening}, companion paper
+(\texttt{compression\_spring\_paper.tex}).
+\end{thebibliography}
 
 \end{document}

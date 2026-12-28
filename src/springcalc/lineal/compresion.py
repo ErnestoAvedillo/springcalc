@@ -3,14 +3,14 @@ from math import pi
 from pydantic import field_validator, ConfigDict
 from . import constants as const
 from .constants import COMPRESSION_SPRING_END_TYPES
-from .goodman import Goodman
 import traceback
 from matplotlib import pyplot as plt
 from matplotlib.patches import Circle
 import io
 import base64
 import numpy as np
-from .goodman import GoodmanData, GoodmanAnalyzer
+from .diameter_change import diameter_growth
+from .goodman import Goodman, analyze_spring
 from .lineal import LinealSpring
 from pint import Quantity
 from ..pymodels.units import ureg
@@ -183,12 +183,16 @@ class CompressionSpring(LinealSpring):
         )
 
     def calculate_outer_diameter_at_position(self, length):
-        """Calculate the spring outer diameter."""
+        """Calculate the spring outer diameter at a given length. The coils
+        grow slightly when compressed (EN 13906-1, section 9.11)."""
         self.position_length = length
-        outer_diameter = (self.mean_diameter + self.wire_diameter +
-                          self.mean_diameter * self.material.poisson_coef *
-                          (self.free_length - self.position_length) / self.free_length)
-        return outer_diameter
+        free, solid, position, mean, wire = (
+            value.to('mm').magnitude for value in
+            (self.free_length, self.solid_length, self.position_length, self.mean_diameter, self.wire_diameter))
+        open_unground = self.type_of_end == const.COMPRESSION_SPRING_END_TYPES[const.OPEN_UNGROUND]
+        pitch = (free - (2.5 if open_unground else 1) * wire) / float(self.nr_active_coils)
+        compression = (free - position) / (free - solid) if free > solid else 0.0
+        return (mean + wire + float(diameter_growth(mean, wire, pitch, compression))) * ureg.mm
 
     def empty_tables(self):
         """Clear the positions, loads, stresses, and outer diameters tables."""
@@ -443,42 +447,7 @@ class CompressionSpring(LinealSpring):
         base64 image, analysis, and calculated stresses. If it fails, return a
         dictionary with the 'error' and 'traceback' keys."""
         try:
-            if not self.positions.positions:
-                raise ValueError("No load positions available for Goodman analysis")
-
-            # Get stresses from the positions table.
-            stress_max = self.get_stress_max()
-            stress_min = self.get_stress_min()
-
-            # Prepare data for Goodman.
-            goodman_data = GoodmanData(
-                material=self.material,
-                wire_diameter=self.wire_diameter,
-                load_type='torsion',
-                number_cycles=int(self.number_cycles)
-            )
-
-            analyzer = GoodmanAnalyzer(goodman_data,
-                                       shot_peening=self.shot_peening)
-            if show:
-                analyzer.plot_diagram(sigma_max=stress_max, sigma_min=stress_min)
-                return
-
-            image_b64 = analyzer.get_diagram_image(sigma_max=stress_max,
-                                                   sigma_min=stress_min)
-
-            analysis = analyzer.get_analysis_summary(stress_max, stress_min)
-
-            return {
-                'image': image_b64,
-                'analysis': analysis,
-                'stresses': {
-                    'stress_max': round(stress_max, 2),
-                    'stress_min': round(stress_min, 2),
-                    'load_max': round(self.get_load_max(), 2),
-                    'load_min': round(self.get_load_min(), 2)
-                }
-            }
+            return analyze_spring(self, 'torsion', show=show)
         except Exception as e:
             tb = traceback.format_exc()
             print(f"Error creating Goodman diagram in LinealSpring: {e}\n{tb}")
@@ -493,7 +462,7 @@ class CompressionSpring(LinealSpring):
         stress_max = max(self.positions.positions,
                          key=lambda x: x.stress).stress
         if show:
-            goodman.plot_goodman_graph(stress_max, stress_min)
+            goodman_fig = goodman.plot_goodman_graph(stress_max, stress_min)
         else:
             goodman_fig = goodman.get_goodman_graph(stress_max, stress_min)
         return goodman_fig

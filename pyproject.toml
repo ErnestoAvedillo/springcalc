@@ -78,6 +78,7 @@ packages = ["src/springcalc"]
 [tool.hatch.build.targets.sdist]
 exclude = [
     "src/tmp",
+    "source_docs",  # copyrighted standards
 ]
 
 [tool.pytest.ini_options]

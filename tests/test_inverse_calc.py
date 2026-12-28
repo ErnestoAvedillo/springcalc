@@ -26,7 +26,11 @@ def test_full_curve_fit_design_reproduces_target_curve_shape(material, target_cu
     # (fast closed-form simulator) + snap-to-standard-diameter + local
     # refine + final build with the real CompressionSpringGeneral. This is
     # the slow part of this test (the final build alone takes ~20-30s).
-    requirements = CompressionCurveRequirements(material=material, safety_factor=1.5, csv_path=target_curve_csv)
+    #
+    # This curve ends almost solid at 600 N, so a DH spring that follows it is
+    # overstressed: with a factor of 1.5 the error stays around 0.4. The low
+    # factor is only for testing the fit, not a usable design.
+    requirements = CompressionCurveRequirements(material=material, safety_factor=0.5, csv_path=target_curve_csv)
     designer = ConicalCurveCompressionSpringInverseDesigner(requirements, seed=0)
     result = designer.design()
     report = SpringPDFReport(spring=result.spring, title="Conic result")
@@ -41,7 +45,7 @@ def test_full_curve_fit_design_reproduces_target_curve_shape(material, target_cu
     # the module docstring), so it lands in the neighborhood of the target
     # rather than tracking it tightly; a generous tolerance here checks it's
     # influencing the search at all without over-constraining a soft term.
-    assert result.safety_factor == pytest.approx(requirements.safety_factor, abs=0.3)
+    assert result.safety_factor == pytest.approx(requirements.safety_factor, abs=0.1)
     # diameter_start/diameter_end share the same bounds, so the fit is free
     # to taper in either direction (D_start > D_end or the reverse -- both
     # are equally valid conical geometries, just relabeling which end is

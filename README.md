@@ -499,8 +499,28 @@ solid. They can't be saved with `save_model` either; save each spring instead.
 
 ### Fatigue analysis (Goodman diagram)
 
-`springcalc.lineal.goodman` implements the modified-Goodman fatigue check
-(Shigley, ch. 6/10) for spring wire in torsion, axial, or flexural loading.
+`springcalc.lineal.goodman` implements the fatigue check of spring wire in
+torsion, axial, or flexural loading. The strength comes from:
+
+1. **DIN EN 13906** (parts 1:2002 and 3:2001), when it has a diagram for the
+   material, load and shot peening: DH, SH (shot peened only), the TD and VD
+   grades, X10CrNi18-8 and X7CrNiAl17-7. The curves are in
+   `material/DIN_fatigue_curves.csv`, read from the printed diagrams (about
+   ±10 MPa).
+2. **Shigley** (9th ed., modified Goodman) otherwise, including the materials
+   you register.
+
+`summary["method"]` and `summary["source"]` tell which one was used, and
+`summary["warnings"]` what to be careful with. Some limits of the curves:
+
+- Lives below the shortest diagram use that diagram. For DH without shot
+  peening the only one is for 10⁷ cycles, so shorter lives are on the safe side.
+- For wires thicker, or lives longer, than the diagrams, the lower of the DIN
+  and Shigley strengths is used.
+- DIN EN 13906-2 gives no fatigue strength for extension springs. Their factor
+  is only the one of the coils, not of the hooks.
+- Conical and other variable springs are checked at their largest coil.
+
 The `create_goodman_diagram()` method of every spring class
 (`CompressionSpring`, `ExtensionSpring`, `TorsionSpring`,
 `CompressionSpringGeneral`) uses this internally, but it can also be used
@@ -509,10 +529,10 @@ directly.
 | Member | Description |
 |---|---|
 | `GoodmanData(material, wire_diameter, load_type="axial", number_cycles=1e6)` | Pydantic input model. `load_type` is `"axial"`, `"torsion"`, or `"flexion"`. |
-| `GoodmanAnalyzer(data, shot_peening=False)` | Computes the Marin correction factors, the corrected endurance limit `Sse` and fatigue strength `Ssf`. |
-| `.calculate_safety_factor(sigma_max, sigma_min)` | Modified-Goodman safety factor for an operating stress cycle. |
-| `.get_analysis_summary(sigma_max, sigma_min)` | `dict` with the correction factors, strengths, operating point, and safety factor. |
-| `.plot_diagram(sigma_max, sigma_min, show_plot=True)` | Returns a matplotlib `Figure` with the Goodman envelope and the operating point plotted. |
+| `GoodmanAnalyzer(data, shot_peening=False)` | Finds the fatigue strength: the DIN EN 13906 curve, or the Marin factors, endurance limit `Sse` and fatigue strength `Ssf` of Shigley. |
+| `.calculate_safety_factor(sigma_max, sigma_min)` | Safety factor for an operating stress cycle: how much both stresses can grow in proportion. |
+| `.get_analysis_summary(sigma_max, sigma_min)` | `dict` with the method and source, the limits used, Shigley's factors and strengths, the operating point, the safety factor and the warnings. |
+| `.plot_diagram(sigma_max, sigma_min, show_plot=True)` | Returns a matplotlib `Figure` with the Goodman envelope (upper against lower stress, as in DIN EN 13906) and the operating point. |
 | `.get_diagram_image(sigma_max, sigma_min)` | Same diagram, returned as a base64 PNG string. |
 | `Goodman(material, wire_diameter, load_type="axial", number_cycles=1e6, shot_peening=False)` | Backwards-compatible wrapper around `GoodmanAnalyzer` with the same methods (`plot_goodman_graph`, `get_goodman_graph`, etc.). |
 | `generate_goodman_diagram(spring, initial_length, final_length, shot_peening=False, number_cycles=1e6)` | Module function in `springcalc.plots`: derives max/min load and stress for a spring compressed between two lengths, and returns the same `{"image", "analysis", "stresses"}` dict. **`initial_length`/`final_length` must be `Quantity` values** (they're subtracted directly from `spring.free_length`). |
@@ -527,7 +547,7 @@ analyzer = GoodmanAnalyzer(data)
 sigma_max, sigma_min = 400, 100   # MPa
 print(analyzer.calculate_safety_factor(sigma_max, sigma_min))
 summary = analyzer.get_analysis_summary(sigma_max, sigma_min)
-print(summary["strengths"]["Se_MPa"], summary["strengths"]["Sf_MPa"])
+print(summary["source"], summary["limits"]["upper_at_zero_MPa"], summary["limits"]["upper_max_MPa"])
 ```
 
 Using the standalone helper directly on a `CompressionSpring` instance (see

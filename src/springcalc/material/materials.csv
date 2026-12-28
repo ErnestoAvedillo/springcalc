@@ -9,8 +9,8 @@ TDCrV,206000,79500,0.45,0.3,TDCrV_RMa.csv,TDCrV - Quenched Cr-V alloy steel
 TDSiCr,206000,79500,0.45,0.3,TDSiCr_RMa.csv,TDSiCr - Quenched Si-Cr alloy steel
 TDSiCrV,206000,79500,0.45,0.3,TDSiCrV_RMa.csv,TDSiCrV - Quenched Si-Cr-V alloy steel
 FDC,206000,79500,0.45,0.3,FDC_RMa.csv,FDC - High carbon spring steel
-FDCr,206000,79500,0.45,0.3,FDCr_RMa.csv,FDCr - Chromium spring steel
-VFDSiCr,206000,79500,0.45,0.3,VFDSiCr_RMa.csv,VFDSiCr - Si-Cr valve spring steel
+FDCrV,206000,79500,0.45,0.3,FDCrV_RMa.csv,FDCrV - Cr-V spring steel
+FDSiCr,206000,79500,0.45,0.3,FDSiCr_RMa.csv,FDSiCr - Si-Cr spring steel
 FDSiCrV,206000,79500,0.45,0.3,FDSiCrV_RMa.csv,FDSiCrV - Si-Cr-V spring steel
 VDC,206000,79500,0.45,0.3,VDC_RMa.csv,VDC - High carbon valve spring steel
 VDCrV,206000,79500,0.45,0.3,VDCrV_RMa.csv,VDCrV - Cr-V valve spring steel

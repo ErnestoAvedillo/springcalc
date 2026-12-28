@@ -10,6 +10,7 @@ from springcalc.inverse_calc.conical_curve_comp_inv import (
     load_target_curve,
 )
 from springcalc.lineal.generic_compression import CompressionSpringGeneral
+from springcalc.lineal.generic_lineal import CoilContact
 from springcalc.pymodels.material import Material
 from springcalc.pymodels.units import ureg
 from springcalc.report.pdf_report import SpringPDFReport
@@ -86,6 +87,36 @@ def test_fast_progressive_compression_handles_constant_pitch(material):
     assert np.all(np.isfinite(fast_force))
     assert fast_force[0] == 0.0
     assert np.all(np.diff(fast_force) >= 0.0)
+
+
+def test_result_does_not_depend_on_the_grid(material):
+    # 17 coils: with 60 points a turn is 3.4 points. It used to be rounded to
+    # 3, so the coils touched too early and the force at 45 mm was three times higher.
+    geometry = (4.0, 48.362, 25.435, 6.219, 7.844, 119.931, material.shear_modulus.to("MPa").magnitude, 50.0)
+    travel = [20, 30, 40, 45]
+    fine = np.interp(travel, *_fast_progressive_compression(*geometry, 1000, 1000))
+    for num_points in (60, 61, 65, 120, 250):
+        coarse = np.interp(travel, *_fast_progressive_compression(*geometry, 500, num_points))
+        assert coarse == pytest.approx(fine, rel=0.02)
+
+
+def test_stopping_early_does_not_change_the_curve(material):
+    geometry = (4.0, 48.362, 25.435, 6.219, 7.844, 119.931, material.shear_modulus.to("MPa").magnitude, 119.931)
+    travel = [10, 30, 45]
+    full = np.interp(travel, *_fast_progressive_compression(*geometry, 200, 100))
+    stopped = _fast_progressive_compression(*geometry, 200, 100, stop_at_mm=45)
+    assert np.interp(travel, *stopped) == pytest.approx(full, rel=1e-12)
+    assert len(stopped[0]) < 100
+
+
+def test_contact_is_checked_exactly_one_turn_above():
+    # Constant pitch of 5 mm and equal radii: the gap is 5 mm on any grid
+    for num_points in (30, 47, 60, 101):
+        thetas = np.linspace(0, 2 * np.pi * 8.3, num_points)
+        heights = 5 * thetas / (2 * np.pi)
+        radii = np.full(num_points, 10.0)
+        assert not CoilContact(thetas, radii, 4.999).locked(heights).any()
+        assert CoilContact(thetas, radii, 5.001).locked(heights)[:-1].all()
 
 
 def test_designer_rejects_curve_with_fewer_than_two_points(tmp_path, material):

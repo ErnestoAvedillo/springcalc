@@ -30,8 +30,9 @@ conventional stacking springs, used to predict solid length; a
 piecewise/incremental contact model of progressive compression that
 captures the stiffening produced by coil-to-coil and end-plate contact;
 the resulting position-dependent load, shear stress, and outer/inner
-diameter fields; and a Goodman fatigue-diagram formulation for
-alternating torsional loading. The presentation follows the structure of
+diameters; and a fatigue analysis for alternating torsional loading, based
+on the diagrams of DIN EN 13906-1 where they exist and on the modified
+Goodman criterion elsewhere. The presentation follows the structure of
 the reference implementation, translating each computational routine into
 its governing equations.
 \end{abstract}
@@ -57,9 +58,11 @@ $K_W(z)$ & Wahl factor at position $z$ \\
 $\delta$ & travel (deflection) from free length \\
 $F$ & axial load \\
 $\tau$ & maximum shear stress in the wire \\
-$\nu$ & Poisson's ratio of the wire material \\
+$p(z)$ & local pitch of the free spring \\
+$G$ & shear modulus of the wire material \\
+$S_{ut}$ & minimum tensile strength of the wire \\
 $N_c$ & number of fatigue cycles \\
-$\sigma_{\max},\sigma_{\min}$ & maximum/minimum alternating shear stress \\
+$\tau_{\max},\tau_{\min}$ & upper/lower shear stress of the load cycle \\
 \bottomrule
 \end{tabular}
 \caption{Principal symbols.}
@@ -193,6 +196,45 @@ interpolation, and it is this curve — rather than the naive linear
 relation $F = k\delta$ — that supplies the load at any requested
 position.
 
+\subsection{Instantaneous stiffness}
+
+Let $\theta$ be the winding angle and $z_i(\theta)$ the height of the
+wire at step $i$. The stiffness follows from the coils that can still
+deflect,
+\begin{equation}
+\frac{1}{k_{\mathrm{eff}}(\delta_i)} =
+\int_0^{2\pi n} \frac{8\,D(\theta)^3}{2\pi\,G\,d^4}\,\chi_i(\theta)\,d\theta ,
+\label{eq:flexibility}
+\end{equation}
+where $\chi_i(\theta)$ is $0$ at the points locked by contact and $1$
+elsewhere. Each deflection increment is shared among the active points in
+proportion to their flexibility.
+
+\subsection{Contact detection}
+
+Every point is compared with the one exactly one turn above it. With
+$\Delta r(\theta) = \tfrac12\lvert D(\theta+2\pi)-D(\theta)\rvert$, two
+coils touch when
+\begin{equation}
+\Delta r(\theta) < d
+\quad\text{and}\quad
+z_i(\theta+2\pi) - z_i(\theta) \;\le\; \sqrt{d^2 - \Delta r(\theta)^2},
+\label{eq:contact}
+\end{equation}
+that is, when the centers of the wire are one wire diameter apart. The
+whole turn $[\theta,\theta+2\pi]$ is then locked. If $\Delta r \ge d$ the
+coils telescope and never touch each other. A point is also locked when it
+reaches the floor, $z_i(\theta)\le 0$.
+
+\begin{remark}
+On a uniform grid of step $\Delta\theta$, one turn is
+$q = 2\pi/\Delta\theta$ points, which is seldom a whole number. The values
+at $\theta+2\pi$ are therefore interpolated linearly between the two
+nearest points. Rounding $q$ instead would compare points that are not one
+turn apart, so the coils would touch too early or too late. With $q=3.44$,
+for example, rounding to $3$ gives an error of $13\%$ in the gap.
+\end{remark}
+
 \begin{remark}
 Because the simulation is expensive relative to interpolation, it is
 evaluated once over the full travel range and reused: both the
@@ -219,29 +261,68 @@ F(z) = s\cdot F\big(L_0 - z\big).
 
 The corrected torsional shear stress in the wire uses the elementary
 torsion-of-a-curved-bar formula for a round wire of diameter $d$, scaled
-by the local Wahl factor $K_W(z)$ of Eq.~\eqref{eq:wahl} and the local
-mean diameter $D(z)$:
+by the Wahl factor of Eq.~\eqref{eq:wahl}. All the coils carry the same
+force, so the critical one is the largest, whatever the length of the
+spring. Let
 \begin{equation}
-\tau(z) = \frac{8\,D(z)\,F(z)}{\pi d^{3}}\,K_W(z).
+z^{*} = \operatorname*{arg\,max}_{\zeta\in[0,L_0]} D(\zeta)
+\end{equation}
+be its position in the free spring. Then
+\begin{equation}
+\tau(z) = \frac{8\,D(z^{*})\,F(z)}{\pi d^{3}}\,K_W(z^{*}).
 \label{eq:stress}
 \end{equation}
 
+\begin{remark}
+Equation~\eqref{eq:stress} is conservative when the largest coils lock
+before the end of the travel, as they then stop deflecting.
+\end{remark}
+
 \subsection{Outer and inner diameter at a position}
 
-The outer diameter accounts for both the wire cross-section and a
-Poisson-effect radial growth of the coil as the wire is compressed
-axially between the free position and the current position:
+A coil becomes slightly wider when it is compressed, because its pitch
+decreases. The growth depends on the pitch and not on the Poisson's ratio
+of the material. For a spring at its solid length whose ends can turn
+freely, DIN EN 13906-1 \cite{din13906}, Eq.~(18), gives
 \begin{equation}
-D_{\mathrm{out}}(z) = D(z) + d + D(z)\,\nu\,\frac{L_0 - z}{L_0},
+\Delta D_s = 0.1\,\frac{m^2 - 0.8\,m\,d - 0.2\,d^2}{D},
+\label{eq:growth-solid}
+\end{equation}
+where $m$ is the pitch of the free coil. Here $m=p(\zeta)$ is taken at each
+coil $\zeta\in[0,L_0]$, with $\Delta D_s = 0$ if $m\le d$.
+
+The standard covers only the solid length. In between, the growth is taken
+to follow the square of the pitch, as in the geometry of a helix. If all the
+coils close in the same proportion, the pitch at position $z$ is
+\begin{equation}
+m_z = m - (m-d)\,\frac{L_0 - z}{L_0 - L_s},
+\end{equation}
+and the growth of each coil is
+\begin{equation}
+\Delta D(\zeta,z) = \Delta D_s(\zeta)\,\frac{m^2 - m_z^2}{m^2 - d^2} .
+\label{eq:growth}
+\end{equation}
+It is zero in the free spring ($z=L_0$) and equal to
+Eq.~\eqref{eq:growth-solid} at the solid length ($z=L_s$).
+
+The outer diameter reported is that of the largest coil, which has to fit
+in the housing, and the inner diameter that of the smallest one, which has
+to clear the rod:
+\begin{equation}
+D_{\mathrm{out}}(z) = \max_{\zeta}\big[D(\zeta) + \Delta D(\zeta,z)\big] + d,
 \label{eq:outer-diameter}
 \end{equation}
 \begin{equation}
-D_{\mathrm{in}}(z) = \max\!\big(D_{\mathrm{out}}(z) - 2d,\; 0\big).
+D_{\mathrm{in}}(z) = \max\!\Big(\min_{\zeta}\big[D(\zeta) + \Delta D(\zeta,z)\big] - d,\; 0\Big).
 \label{eq:inner-diameter}
 \end{equation}
-The linear factor $(L_0-z)/L_0 \in [0,1]$ scales the Poisson bulge from
-zero at the free end of travel ($z=L_0$) up to its full value as the
-spring approaches its most compressed recorded position ($z\to 0$).
+The inner diameter is smallest in the free spring, so that is the position
+to use when choosing a rod.
+
+\begin{remark}
+If the ends of the spring cannot turn, the growth is smaller than
+Eq.~\eqref{eq:growth-solid}.
+\end{remark}
 
 \subsection{Admissibility of a position}
 
@@ -267,37 +348,109 @@ and~\eqref{eq:load-at-position}, the reported extremes are simply
 F_{\max} = \max_{j} F(z_j), \qquad
 F_{\min} = \min_{j} F(z_j).
 \end{equation}
-These extrema define the alternating stress state used for fatigue
-analysis below.
+These extrema define the load cycle used for the fatigue analysis below.
+If only one position is recorded, the spring is taken to work between that
+position and no load, so $\tau_{\min}=0$.
 
-\section{Fatigue analysis: the Goodman criterion}
+\section{Fatigue analysis}
 
-For a wire loaded in torsion for $N_c$ cycles, define the mean and
-alternating shear stress components from the extremal stresses of the
-duty cycle,
+\subsection{Fatigue envelope and safety factor}
+
+The strength of the wire is described by the highest upper stress it
+withstands for a given lower stress of the cycle:
 \begin{equation}
-\tau_m = \frac{\tau_{\max}+\tau_{\min}}{2}, \qquad
-\tau_a = \frac{\tau_{\max}-\tau_{\min}}{2}.
-\label{eq:mean-alt}
+\tau_{\mathrm{allow}}(\tau_{\min}) =
+\min\!\big(S_0 + \mu\,\tau_{\min},\; S_{\lim}\big),
+\label{eq:envelope}
 \end{equation}
-
-Let $\tau_e$ denote the torsional endurance limit for $N_c$ cycles
-(material- and surface-treatment–dependent, e.g.\ adjusted for shot
-peening) and $\tau_y$ the torsional yield/ultimate shear strength. The
-modified-Goodman fatigue criterion states that a stress state is safe
-when
+where $S_0$ is the allowable upper stress of a cycle that starts from zero,
+$\mu$ the slope of the line and $S_{\lim}$ the stress limit. The safety
+factor $n_f$ is the factor by which the whole cycle can grow before it
+reaches the envelope. Setting
+$n_f\tau_{\max} = \tau_{\mathrm{allow}}(n_f\tau_{\min})$ gives
 \begin{equation}
-\frac{\tau_a}{\tau_e} + \frac{\tau_m}{\tau_y} \;\le\; 1 .
-\label{eq:goodman}
-\end{equation}
-Equation~\eqref{eq:goodman} defines the Goodman line in the
-$(\tau_m,\tau_a)$ plane; the operating point $(\tau_m,\tau_a)$ computed
-from Eq.~\eqref{eq:mean-alt} is plotted against this line, and its safety
-factor is
-\begin{equation}
-n_f = \left(\frac{\tau_a}{\tau_e} + \frac{\tau_m}{\tau_y}\right)^{-1}.
+n_f = \min\!\left(\frac{S_0}{\tau_{\max} - \mu\,\tau_{\min}},\;
+\frac{S_{\lim}}{\tau_{\max}}\right).
 \label{eq:safety-factor}
 \end{equation}
+The second term also covers constant loads, for which there is no
+alternating stress. The three parameters come from one of the two sources
+below.
+
+\subsection{Diagrams of DIN EN 13906-1}
+
+The standard \cite{din13906} gives fatigue diagrams for several wires, with
+and without shot peening, for lives of up to $10^7$ cycles. Each curve is a
+line from $S_0$ at $\tau_{\min}=0$ to a knee at $(\tau_k, S_{\lim})$, so
+\begin{equation}
+\mu = \frac{S_{\lim} - S_0}{\tau_k} .
+\end{equation}
+The values of $S_0$, $\tau_k$ and $S_{\lim}$ are interpolated as follows:
+\begin{itemize}
+\item linearly in the wire diameter, using the thinnest curve for thinner
+wires;
+\item linearly in $\log_{10} N_c$ between two diagrams, using the shortest
+life available for shorter lives.
+\end{itemize}
+These two substitutions are on the safe side. For thicker wires or longer lives than
+those of the diagrams, the nearest curve overestimates the strength. The
+safety factor is then the lower of the one from that curve and the one from
+the estimate below.
+
+\subsection{Modified Goodman estimate}
+
+When there is no diagram for the wire, the strength is estimated from
+$S_{ut}$ with the procedure of Shigley \cite{shigley}.
+
+\paragraph{Endurance limit.} For stresses in MPa and $d$ in mm,
+\begin{equation}
+S_e = k_a\,k_b\,k_c\,\min(\varphi\,S_{ut},\;700),
+\label{eq:endurance}
+\end{equation}
+where $\varphi$ is the endurance ratio of the material, and
+\begin{align}
+k_a &= \min(4.51\,S_{ut}^{-0.265},\,1) && \text{(surface; $\times 1.2$ if shot peened, at most $1$)}, \\
+k_b &= \min(1.24\,d^{-0.107},\,1) && \text{(size, for $2.79\le d\le 51$; $1$ for thinner wires)}, \\
+k_c &= 0.59 && \text{(torsion)}.
+\end{align}
+
+\paragraph{Static strengths.} The ultimate shear strength is
+$S_{su}=0.67\,S_{ut}$. The shear yield strength is
+$S_{sy}=0.45\,S_{ut}$ for cold-drawn wire, $0.50\,S_{ut}$ for oil-tempered
+wire and $0.35\,S_{ut}$ for austenitic stainless steel.
+
+\paragraph{Finite life.} For $10^3 < N_c < 10^6$,
+\begin{equation}
+S_f = a\,N_c^{\,b}, \qquad
+a = \frac{(f\,S_{su})^2}{S_e}, \qquad
+b = -\tfrac13\log_{10}\frac{f\,S_{su}}{S_e},
+\end{equation}
+where $f$ is the fatigue strength fraction at $10^3$ cycles, evaluated
+from $S_{ut}$. For $N_c\ge 10^6$, $S_f=S_e$. For $N_c \le 10^3$,
+$S_f = S_{su}\,N_c^{(\log_{10} f)/3}$.
+
+\paragraph{Goodman line.} With the mean and alternating stresses
+\begin{equation}
+\tau_m = \frac{\tau_{\max}+\tau_{\min}}{2}, \qquad
+\tau_a = \frac{\tau_{\max}-\tau_{\min}}{2},
+\label{eq:mean-alt}
+\end{equation}
+the modified Goodman criterion is
+\begin{equation}
+\frac{\tau_a}{S_f} + \frac{\tau_m}{S_{su}} \;\le\; 1 .
+\label{eq:goodman}
+\end{equation}
+Written in terms of $\tau_{\max}$ and $\tau_{\min}$, it takes the form of
+Eq.~\eqref{eq:envelope} with
+\begin{equation}
+S_0 = \frac{2}{1/S_f + 1/S_{su}}, \qquad
+\mu = \frac{S_{su}-S_f}{S_{su}+S_f}, \qquad
+S_{\lim} = S_{sy} .
+\label{eq:goodman-envelope}
+\end{equation}
+Both sources can therefore be compared directly and drawn in the same
+diagram, with $\tau_{\min}$ on the horizontal axis and $\tau_{\max}$ on the
+vertical one.
 
 \section{Geometric development of the helical centerline}
 
@@ -335,10 +488,10 @@ position $z = L_0/2$ (Eq.~\eqref{eq:wahl}).
 the progressive-compression curve (Eqs.~\eqref{eq:incremental-force}--
 \eqref{eq:load-at-position}), then $\tau(z_j)$
 (Eq.~\eqref{eq:stress}) and $D_{\mathrm{out}}(z_j),D_{\mathrm{in}}(z_j)$
-(Eqs.~\eqref{eq:outer-diameter}--\eqref{eq:inner-diameter}).
+(Eqs.~\eqref{eq:growth-solid}--\eqref{eq:inner-diameter}).
 \item Extract $\tau_{\max},\tau_{\min}$ over all recorded positions and
-evaluate the Goodman safety criterion
-(Eqs.~\eqref{eq:mean-alt}--\eqref{eq:safety-factor}).
+evaluate the fatigue safety factor (Eq.~\eqref{eq:safety-factor}) with
+the envelope that applies to the wire, diameter and life.
 \end{enumerate}
 
 \section{Conclusion}
@@ -349,10 +502,21 @@ Wahl-corrected torsion law (Eqs.~\eqref{eq:wahl},~\eqref{eq:stress}); a
 combinatorial/geometric criterion selecting between two closed-form
 solid-length regimes (Eq.~\eqref{eq:solid-length}); a discretized,
 contact-aware load--deflection map replacing the classical linear spring
-law (Eqs.~\eqref{eq:incremental-force}--\eqref{eq:interp}); and a
-standard Goodman fatigue criterion applied to the resulting stress
-extremes (Eq.~\eqref{eq:goodman}). Together these equations reproduce,
+law (Eqs.~\eqref{eq:incremental-force}--\eqref{eq:contact}); a
+pitch-dependent growth of the coils under load
+(Eq.~\eqref{eq:growth}); and a fatigue envelope, taken from DIN EN 13906-1
+or from the modified Goodman criterion, applied to the resulting stress
+extremes (Eq.~\eqref{eq:safety-factor}). Together these equations reproduce,
 in closed mathematical form, the quantities computed and plotted by the
 reference implementation.
+
+\begin{thebibliography}{9}
+\bibitem{din13906}
+DIN EN 13906-1:2002, \emph{Cylindrical helical springs made from round wire
+and bar --- Calculation and design --- Part 1: Compression springs}.
+\bibitem{shigley}
+R.~G. Budynas and J.~K. Nisbett, \emph{Shigley's Mechanical Engineering
+Design}, 9th ed., McGraw-Hill.
+\end{thebibliography}
 
 \end{document}

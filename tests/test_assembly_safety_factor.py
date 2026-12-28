@@ -56,12 +56,12 @@ def test_required_factor_must_be_positive():
 def test_fit_meets_the_required_factor(tmp_path, kind):
     a, b = make_spring(nr_coils=10, free_length=110), make_spring(2, 20, 7, 85)
     if kind == "opposing":
-        known = OpposingSprings(left=a, right=b, total_length=140)
+        known = OpposingSprings(left=a, right=b, total_length=160)
         displacement = np.linspace(-30, 30, 16)
         rest = known.equilibrium_position.magnitude
         load = [-known.net_force(float(rest + x)).magnitude for x in displacement]
         system = OpposingSprings(left=make_spring(), right=make_spring(2, 20, 8, 80),
-                                 total_length=140, required_safety_factor=1.5)
+                                 total_length=160, required_safety_factor=1.5)
     else:
         assembly = SeriesSprings if kind == "series" else ParallelSprings
         known = assembly(springs=[a, b])

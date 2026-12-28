@@ -44,10 +44,10 @@ def test_pitch_integral_matches_numeric_quadrature():
 def test_shape_evaluation_hits_target_safety_factor(material):
     requirements = make_requirements(material)
     designer = ConicalCompressionSpringInverseDesigner(requirements)
-    goodman_data = GoodmanData(material=material, wire_diameter=3.0, load_type="torsion", number_cycles=int(1e6))
+    goodman_data = GoodmanData(material=material, wire_diameter=4.0, load_type="torsion", number_cycles=int(1e6))
     analyzer = GoodmanAnalyzer(goodman_data, shot_peening=False)
 
-    candidate = designer._evaluate_shape(tau_D=0.6, tau_p=1.5, wire_diameter_mm=3.0, analyzer=analyzer)
+    candidate = designer._evaluate_shape(tau_D=0.6, tau_p=1.5, wire_diameter_mm=4.0, analyzer=analyzer)
 
     assert candidate.safety_factor == pytest.approx(requirements.safety_factor, abs=1e-4)
     assert candidate.diameter_end_mm == pytest.approx(candidate.diameter_start_mm * 0.6, rel=1e-9)
@@ -61,11 +61,11 @@ def test_shape_flexibility_increases_with_taper_so_more_coils_are_needed(materia
     # keep hitting the same target rate.
     requirements = make_requirements(material)
     designer = ConicalCompressionSpringInverseDesigner(requirements)
-    goodman_data = GoodmanData(material=material, wire_diameter=3.2, load_type="torsion", number_cycles=int(1e6))
+    goodman_data = GoodmanData(material=material, wire_diameter=4.0, load_type="torsion", number_cycles=int(1e6))
     analyzer = GoodmanAnalyzer(goodman_data, shot_peening=False)
 
-    no_taper = designer._evaluate_shape(tau_D=1.0, tau_p=1.0, wire_diameter_mm=3.2, analyzer=analyzer)
-    tapered = designer._evaluate_shape(tau_D=0.5, tau_p=1.0, wire_diameter_mm=3.2, analyzer=analyzer)
+    no_taper = designer._evaluate_shape(tau_D=1.0, tau_p=1.0, wire_diameter_mm=4.0, analyzer=analyzer)
+    tapered = designer._evaluate_shape(tau_D=0.5, tau_p=1.0, wire_diameter_mm=4.0, analyzer=analyzer)
 
     assert tapered.nr_coils > no_taper.nr_coils
     assert tapered.diameter_start_mm == pytest.approx(no_taper.diameter_start_mm, rel=1e-2)

@@ -12,6 +12,43 @@ from scipy.interpolate import PchipInterpolator
 # (Keep your other imports: ureg, WireCharacteristics, Material, etc.)
 
 
+class CoilContact:
+    """Detects which points of a coil are locked against the coil above.
+
+    Every point is compared with the one exactly one turn above. That point
+    seldom falls on the grid, so it is interpolated: rounding the turn to a
+    whole number of points would make the coils touch too early or too late,
+    by up to 15% of the pitch with only a few points per turn."""
+
+    def __init__(self, thetas: np.ndarray, radii: np.ndarray, wire_diameter_mm: float):
+        turn = 2 * np.pi / (thetas[1] - thetas[0])  # one turn, in grid points
+        if abs(turn - round(turn)) < 1e-9:
+            turn = float(round(turn))
+        self.offset = int(turn)
+        self.fraction = turn - self.offset
+        self.count = max(int(np.floor(len(thetas) - 1 - turn + 1e-9)) + 1, 0)  # points with a coil above
+        delta_r = np.abs(self._one_turn_above(radii) - radii[:self.count])
+        # Oblique contact: the wire centres are one wire diameter apart. Coils
+        # with a larger radial offset telescope and never touch.
+        self.telescopes = delta_r >= wire_diameter_mm
+        self.min_gap = np.sqrt(np.maximum(wire_diameter_mm**2 - delta_r**2, 0.0))
+
+    def _one_turn_above(self, values: np.ndarray) -> np.ndarray:
+        i = np.arange(self.count) + self.offset
+        following = np.minimum(i + 1, len(values) - 1)
+        return (1 - self.fraction) * values[i] + self.fraction * values[following]
+
+    def locked(self, heights: np.ndarray) -> np.ndarray:
+        """True for each point inside a turn whose two ends are in contact."""
+        gap = np.abs(self._one_turn_above(heights) - heights[:self.count])
+        touching = np.flatnonzero((gap <= self.min_gap) & ~self.telescopes)
+        # Mark the whole turn above each contact: +1 where it starts, -1 after its end
+        marks = np.zeros(len(heights) + 1, dtype=int)
+        marks[touching] += 1
+        marks[touching + self.offset + 1] -= 1
+        return np.cumsum(marks[:-1]) > 0
+
+
 class VariableLinealSpring(WireCharacteristics):
     model_config = ConfigDict(arbitrary_types_allowed=True, validate_assignment=True)
 
@@ -328,10 +365,7 @@ class VariableLinealSpring(WireCharacteristics):
         stiffness_history = []
         z_history = [] if capture_geometry else None
 
-        # Angular step for one full turn (to compare adjacent coils)
-        # Find how many discretization points equal 2*pi radians
-        dtheta = thetas[1] - thetas[0]
-        points_per_turn = int(round((2 * np.pi) / dtheta))
+        contact = CoilContact(thetas, radii, d_val)
 
         # Initialize the accumulated force and deformation
         current_force = 0.0  # Newtons
@@ -345,34 +379,9 @@ class VariableLinealSpring(WireCharacteristics):
             current_deflection = step * deflection_step
 
             # --- OBLIQUE CONTACT DETECTION ---
-            # Build a mask of active zones (1.0 = active, 0.0 = collided/locked)
-            is_active = np.ones_like(thetas)
-
-            for i in range(len(thetas) - points_per_turn):
-                # Index of the adjacent upper coil
-                i_sup = i + points_per_turn
-
-                # Current vertical distance in mm
-                z_inf_actual = zs_free[i] - delta_y[i]
-                z_sup_actual = zs_free[i_sup] - delta_y[i_sup]
-                Pz_actual = abs(z_sup_actual - z_inf_actual)
-
-                # Radius difference (variable geometry)
-                delta_R = abs(radii[i_sup] - radii[i])
-
-                # Collision condition
-                if delta_R < d_val:
-                    # Oblique physical collision limit
-                    Pz_limite = np.sqrt(d_val**2 - delta_R**2)
-                    if Pz_actual <= Pz_limite:
-                        # If they collide, both sections and everything in between are deactivated
-                        is_active[i:i_sup+1] = 0.0
-                else:
-                    # If delta_R >= d, there is telescoping: the coils nest inside one
-                    # another instead of colliding directly. Nothing above stops that
-                    # section from deforming, so it's handled by the floor/top-plate
-                    # contact check below instead.
-                    pass
+            # Mask of active zones (1.0 = active, 0.0 = collided/locked). Coils
+            # that telescope never collide; the floor check below handles them.
+            is_active = np.where(contact.locked(zs_free - delta_y), 0.0, 1.0)
 
             # --- FLOOR CONTACT DETECTION ---
             # The spring rests on a fixed base at z = 0. In a variable-pitch/diameter

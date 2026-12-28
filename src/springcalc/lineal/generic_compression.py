@@ -11,8 +11,9 @@ from matplotlib.patches import Circle
 from ..pymodels.units import ureg
 from .constants import WAHL_FACTOR_CONSTANTS
 from ..pymodels.positions import LinearPositionsTable
+from .diameter_change import diameter_growth
 from .generic_lineal import VariableLinealSpring
-from .goodman import GoodmanData, GoodmanAnalyzer
+from .goodman import analyze_spring
 from .plotting import interactive_backend
 matplotlib.use('Agg')
 
@@ -115,6 +116,11 @@ class CompressionSpringGeneral(VariableLinealSpring):
         self.calculate_stress_at_position(self.position_load)
         return self.position_load
 
+    def largest_coil_height(self) -> Quantity:
+        """Height of the coil with the largest mean diameter, in the free spring."""
+        heights = np.linspace(0, self.free_length.to('mm').magnitude, 201)
+        return max((h * ureg.mm for h in heights), key=lambda h: self.f_mean_diameter(h).to('mm').magnitude)
+
     def calculate_wahl_factor_at_position(self, length: Quantity):
         """Calculate the Wahl factor using the local spring index at a given position."""
         spring_index = self.calculate_spring_index_local(length)
@@ -128,20 +134,36 @@ class CompressionSpringGeneral(VariableLinealSpring):
         return self.wahl_factor, self.wahl_factor_category
 
     def calculate_stress_at_position(self, load: Quantity) -> Quantity:
-        """Calculate the stress in the spring wire at a given predefined position."""
-        self.calculate_wahl_factor_at_position(self.position_length)
-        local_diameter = self.f_mean_diameter(self.position_length)
-        self.position_stress = (8 * local_diameter * load) / (pi * self.wire_diameter**3) * self.wahl_factor
+        """Calculate the highest stress in the spring wire under a load.
+
+        Every coil carries the same force, so the largest one has the highest
+        stress, whatever the length of the spring."""
+        height = self.largest_coil_height()
+        self.calculate_wahl_factor_at_position(height)
+        self.position_stress = (8 * self.f_mean_diameter(height) * load) / (pi * self.wire_diameter**3) * self.wahl_factor
         return self.position_stress
 
-    def calculate_outer_diameter_at_position(self, length: Quantity) -> Quantity:
-        """Calculate the spring outer diameter at a given position."""
+    def _mean_diameters_at_position(self, length: Quantity) -> np.ndarray:
+        """Mean diameter (mm) of the coils along the spring at a given length,
+        including their growth when compressed (EN 13906-1, section 9.11).
+        Every coil is assumed to close in the same proportion."""
         self.position_length = length
-        local_diameter = self.f_mean_diameter(length)
-        outer_diameter = local_diameter + self.wire_diameter + \
-            local_diameter * self.material.poisson_coef * \
-            (self.free_length - self.position_length) / self.free_length
-        return outer_diameter
+        free, solid, position, wire = (
+            value.to('mm').magnitude for value in
+            (self.free_length, self.solid_length, self.position_length, self.wire_diameter))
+        heights = np.linspace(0, free, 201) * ureg.mm
+        means = np.array([self.f_mean_diameter(h).to('mm').magnitude for h in heights])
+        pitches = np.array([self.f_pitch(h).to('mm').magnitude for h in heights])
+        compression = (free - position) / (free - solid) if free > solid else 0.0
+        return means + diameter_growth(means, wire, pitches, compression)
+
+    def calculate_outer_diameter_at_position(self, length: Quantity) -> Quantity:
+        """Outer diameter of the largest coil at a given length of the spring."""
+        return self._mean_diameters_at_position(length).max() * ureg.mm + self.wire_diameter
+
+    def calculate_inner_diameter_at_position(self, length: Quantity) -> Quantity:
+        """Inner diameter of the smallest coil at a given length of the spring."""
+        return max(self._mean_diameters_at_position(length).min() * ureg.mm - self.wire_diameter, 0 * ureg.mm)
 
     def add_load_position(self, length: Quantity):
         """Add a load position to the positions table.
@@ -164,7 +186,7 @@ class CompressionSpringGeneral(VariableLinealSpring):
             load=load,
             stress=stress,
             outer_diameter=outer_diameter,
-            inner_diameter=max(outer_diameter - 2 * self.wire_diameter, 0 * ureg.mm)
+            inner_diameter=self.calculate_inner_diameter_at_position(length)
         )
 
     def empty_tables(self):
@@ -213,40 +235,7 @@ class CompressionSpringGeneral(VariableLinealSpring):
             dict: A dictionary containing the Goodman diagram image, analysis, and calculated stresses, or an error message if the diagram could not be created.
         """
         try:
-            if not self.positions.positions:
-                raise ValueError("No load positions available for Goodman analysis")
-
-            stress_max = self.get_stress_max()
-            stress_min = self.get_stress_min()
-
-            goodman_data = GoodmanData(
-                material=self.material,
-                wire_diameter=self.wire_diameter,
-                load_type='torsion',
-                number_cycles=int(self.number_cycles)
-            )
-
-            analyzer = GoodmanAnalyzer(goodman_data,
-                                       shot_peening=self.shot_peening)
-            if show:
-                analyzer.plot_diagram(sigma_max=stress_max, sigma_min=stress_min)
-                return
-
-            image_b64 = analyzer.get_diagram_image(sigma_max=stress_max,
-                                                   sigma_min=stress_min)
-
-            analysis = analyzer.get_analysis_summary(stress_max, stress_min)
-
-            return {
-                'image': image_b64,
-                'analysis': analysis,
-                'stresses': {
-                    'stress_max': round(stress_max, 2),
-                    'stress_min': round(stress_min, 2),
-                    'load_max': round(self.get_load_max(), 2),
-                    'load_min': round(self.get_load_min(), 2)
-                }
-            }
+            return analyze_spring(self, 'torsion', show=show)
         except Exception as e:
             tb = traceback.format_exc()
             print(f"Error creating Goodman diagram in CompressionSpringGeneral: {e}\n{tb}")
@@ -393,9 +382,9 @@ class CompressionSpringGeneral(VariableLinealSpring):
         positions = [_to_mm_float(pc.position) for pc in positions_table]
         diameters = [_to_mm_float(pc.outer_diameter) for pc in positions_table]
 
-        mid_diameter = self.f_mean_diameter(self.free_length / 2)
-        outer_diameter = mid_diameter + self.wire_diameter
-        inner_diameter = max(mid_diameter - self.wire_diameter, 0 * ureg.mm)
+        # Largest and smallest coils of the free spring
+        outer_diameter = self.calculate_outer_diameter_at_position(self.free_length)
+        inner_diameter = self.calculate_inner_diameter_at_position(self.free_length)
         outer_diameter_mm = _to_mm_float(outer_diameter)
         inner_diameter_mm = _to_mm_float(inner_diameter)
 
