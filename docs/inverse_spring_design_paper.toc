@@ -1,0 +1,23 @@
+\contentsline {section}{\numberline {1}Problem statement}{1}{section.1}%
+\contentsline {subsection}{\numberline {1.1}Design requirements}{1}{subsection.1.1}%
+\contentsline {subsection}{\numberline {1.2}Design variables and target quantities}{1}{subsection.1.2}%
+\contentsline {section}{\numberline {2}Recovering the rate target}{2}{section.2}%
+\contentsline {subsection}{\numberline {2.1}Exact two-point solve}{2}{subsection.2.1}%
+\contentsline {subsection}{\numberline {2.2}Least-squares solve from multiple samples}{2}{subsection.2.2}%
+\contentsline {section}{\numberline {3}Stress model}{3}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Wahl factor and shear stress}{3}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}Fatigue safety factor}{3}{subsection.3.2}%
+\contentsline {section}{\numberline {4}Coil count from the rate target}{3}{section.4}%
+\contentsline {subsection}{\numberline {4.1}Closed-form active-coil count}{3}{subsection.4.1}%
+\contentsline {subsection}{\numberline {4.2}Total coil count}{3}{subsection.4.2}%
+\contentsline {section}{\numberline {5}Reduction to a one-dimensional search}{4}{section.5}%
+\contentsline {section}{\numberline {6}Buildability constraints}{4}{section.6}%
+\contentsline {paragraph}{Minimum coil count.}{4}{section*.2}%
+\contentsline {paragraph}{Non-bottoming solid length.}{4}{section*.3}%
+\contentsline {paragraph}{Non-interfering pitch.}{5}{section*.4}%
+\contentsline {section}{\numberline {7}Selection among candidates}{5}{section.7}%
+\contentsline {subsection}{\numberline {7.1}Per-diameter candidate}{5}{subsection.7.1}%
+\contentsline {subsection}{\numberline {7.2}Selection rule}{5}{subsection.7.2}%
+\contentsline {section}{\numberline {8}Algorithm summary}{5}{section.8}%
+\contentsline {section}{\numberline {9}Output characterization}{5}{section.9}%
+\contentsline {section}{\numberline {10}Conclusion}{6}{section.10}%
