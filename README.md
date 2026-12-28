@@ -2,7 +2,8 @@
 
 A Python library for **spring calculations**: compression, extension, and
 torsion springs, including variable-geometry (conical, barrel...) compression
-springs. Includes material data, wire characteristic calculations, fatigue
+springs, and assemblies of compression springs in series, in parallel or
+opposing each other. Includes material data, wire characteristic calculations, fatigue
 analysis via the Goodman diagram, inverse design (geometry from a target rate
 or force curve), PDF reports/spec sheets, and geometry export (JSON, CSV,
 STEP).
@@ -21,13 +22,16 @@ Visit the library on my github https://github.com/ErnestoAvedillo/springcalc  an
 src/springcalc/         Library package
 ├── lineal/             Calculation engine (compression, extension, torsion, Goodman,
 │                       3D visualization, progressive-compression animation)
+├── assembly/           Compression springs working together (series, parallel, opposing)
 ├── pymodels/           Data models (pydantic): material, units, wire, positions
 ├── material/           Material and tolerance tables (CSV, package data)
 ├── regresiones/        Fitted models loaded at runtime
 │   └── factor_f/       Shigley's factor f (plain JSON coefficients + loader)
 ├── plots/              Goodman diagram generation
-├── report/             PDF report and supplier spec sheet, geometry export (JSON/CSV/STEP)
-├── inverse_calc/       Inverse design: find spring geometry from a target rate or curve
+├── report/             PDF reports (spring, assembly) and supplier spec sheet, geometry export
+│                       (JSON/CSV/STEP)
+├── inverse_calc/       Inverse design: find spring geometry from a target rate or curve,
+│                       fit an assembly to a curve
 └── persistence.py      Save/load spring models as portable JSON
 
 tests/                  Tests (pytest)
@@ -76,6 +80,21 @@ report = SpringPDFReport(spring, title="Spring XYZ-123")
 report.build("spring_report.pdf")
 ```
 
+Two springs working in parallel, and a report of the whole assembly:
+
+```python
+from springcalc import AssemblyPDFReport, ParallelSprings
+
+inner = CompressionSpring(material=material, wire_diameter=0.8)
+inner.set_geometry(outer_diameter=7.0, free_length=45.0, nr_coils=10)
+
+assembly = ParallelSprings(springs=[spring, inner])
+force, lengths = assembly.current_system_force(35)   # total force with both at 35 mm
+print(force, assembly.spring_forces(35))             # and the share of each spring
+
+AssemblyPDFReport(assembly, positions=[45, 40, 35], names=["Outer", "Inner"]).build("assembly_report.pdf")
+```
+
 ## API Reference
 
 - [Material data](#material-data) — `Material`, `get_available_materials()`
@@ -83,14 +102,15 @@ report.build("spring_report.pdf")
 - [Compression springs](#compression-springs) — `CompressionSpring`
 - [Extension springs](#extension-springs) — `ExtensionSpring`
 - [Torsion springs](#torsion-springs) — `TorsionSpring`
+- [Spring assemblies](#spring-assemblies) — `SeriesSprings`, `ParallelSprings`, `OpposingSprings`
 - [Fatigue analysis (Goodman diagram)](#fatigue-analysis-goodman-diagram) — `GoodmanData`, `GoodmanAnalyzer`, `Goodman`, `generate_goodman_diagram()`
 - [Position tables](#position-tables) — `LinearPositionsTable`, `AngularPositionsTable`
-- [PDF reports](#pdf-reports) — `SpringPDFReport`, `SupplierSpecSheet`
+- [PDF reports](#pdf-reports) — `SpringPDFReport`, `AssemblyPDFReport`, `SupplierSpecSheet`
 - [Geometry export](#geometry-export) — `spring_geometry_to_dict()`, `spring_geometry_to_json()`, `spring_geometry_to_csv()`, `spring_geometry_profile()`, `spring_geometry_to_step()`, `spring_centerline_points()`
 - [Saving and loading models](#saving-and-loading-models) — `save_model()`, `load_model()`, `export_model()`, `import_model()`, `model_to_json()`, `model_from_json()`
 - [Advanced: variable-geometry springs](#advanced-variable-geometry-springs) — `VariableLinealSpring`, `CompressionSpringGeneral`
 - [Animating progressive compression](#animating-progressive-compression) — `CompressionAnimator`
-- [Inverse design](#inverse-design) — `CompressionSpringInverseDesigner`, `ConicalCompressionSpringInverseDesigner`, `ConicalCurveCompressionSpringInverseDesigner`, `GeneralCompressionSpringInverseDesigner`
+- [Inverse design](#inverse-design) — `CompressionSpringInverseDesigner`, `ConicalCompressionSpringInverseDesigner`, `ConicalCurveCompressionSpringInverseDesigner`, `GeneralCompressionSpringInverseDesigner`, `fit_assembly_to_curve()`
 - [Other helpers](#other-helpers) — `get_materials_dataframe()`, `get_wire_tolerance()`, `get_RMa_range()`, `COMPRESSION_SPRING_END_TYPES`, `interactive_backend()`
 
 All physical quantities are [`pint`](https://pint.readthedocs.io/) `Quantity`
@@ -333,6 +353,150 @@ result = spring.create_goodman_diagram()
 print(result["analysis"]["safety_factor"])
 ```
 
+### Spring assemblies
+
+`springcalc.assembly` calculates several `CompressionSpring`s working together
+as if they were a single one: the force at a length, the length under a force,
+the share of the load each spring carries, and its fatigue safety factor. All
+the classes are also exported from `springcalc`.
+
+| Class | What it represents |
+|---|---|
+| `SeriesSprings` | Springs stacked one on another. They all carry the **same force** and their deflections add up, so the assembly is softer than any of them: 1/k = Σ 1/kᵢ. |
+| `ParallelSprings` | Springs side by side (or concentric) on the same base. They all share the **same length** and their forces add up, so the assembly is stiffer: k = Σ kᵢ. |
+| `OpposingSprings` | A part held between two springs that push against each other in a fixed space. Their **forces subtract**, but their constants still add up. |
+
+The formulas for k only hold while every spring is working. The classes also
+follow what happens outside that range, which is why the load curve of an
+assembly is made of straight segments:
+
+- in **series**, a spring that becomes solid stops deflecting and the assembly
+  gets stiffer;
+- in **parallel**, a spring shorter than the others carries no load until the
+  plate reaches it;
+- in **opposing** springs, a spring that reaches its free length loses contact
+  with the part.
+
+Lengths, positions and forces can be plain numbers (mm, N) or `Quantity`
+values, and results are always `Quantity`. The examples below use these three
+springs:
+
+```python
+from springcalc import CompressionSpring, Material
+
+
+def make_spring(wire_diameter, outer_diameter, free_length):
+    spring = CompressionSpring(Material(material_name="SL"), wire_diameter)
+    spring.set_geometry(outer_diameter=outer_diameter, nr_coils=8, free_length=free_length)
+    return spring
+
+
+a = make_spring(2.5, 30, 100)   # 2.94 N/mm, solid at 20 mm
+b = make_spring(2.0, 20, 80)    # 4.30 N/mm, solid at 16 mm
+c = make_spring(3.0, 30, 100)   # 6.45 N/mm, solid at 24 mm
+```
+
+#### `SpringAssembly`, `SeriesSprings` and `ParallelSprings`
+
+`SpringAssembly` (`springcalc.assembly.spring_assembly`) is the abstract base
+class with everything series and parallel have in common; use it for type
+checks, not to create objects. `SeriesSprings` and `ParallelSprings` have the
+same members:
+
+| Member | Description |
+|---|---|
+| `SeriesSprings(springs, required_safety_factor=None)` / `ParallelSprings(springs, required_safety_factor=None)` | `springs` is a list with at least one `CompressionSpring` (with its geometry already set) or another `SeriesSprings`/`ParallelSprings`. `required_safety_factor` is a design requirement for [`fit_assembly_to_curve`](#fitting-an-assembly-to-a-force-displacement-curve); it doesn't affect any other calculation. |
+| `.spring_constant` | Equivalent constant while every spring is working and none is solid. |
+| `.free_length` | Length without load: the sum in series, the longest spring in parallel. |
+| `.solid_length` | Minimum length: the sum in series; in parallel, the largest one, since the first spring to become solid stops the rest. |
+| `.current_system_force(current_length)` | `(force, lengths)` at a total length, where `lengths` has the length of each member. Raises `ValueError` outside solid–free length. |
+| `.current_spring_length(force)` | The inverse: `(total_length, lengths)` under a force. Above the force that makes the assembly solid, it stays at the solid length. |
+| `.safety_factors(length1, length2)` | Fatigue safety factor (Goodman) of every single spring when the assembly works between two lengths. `inf` for a spring without load. |
+| `.add(spring)` | Add a spring or an assembly. Raises `ValueError` if the assembly would contain itself. |
+| `.remove(spring)` | Remove a direct member. Pass the same object that was added: an identical spring is not enough. The last one can't be removed. |
+| `.spring_forces(current_length)` | **`ParallelSprings` only**: force of each member at a length. (In series, it is the same for all.) |
+
+```python
+from springcalc import SeriesSprings, ParallelSprings
+
+series = SeriesSprings(springs=[a, b])
+print(series.spring_constant, series.free_length)       # ~1.75 N/mm, 180 mm
+
+parallel = ParallelSprings(springs=[a, b])
+print(parallel.spring_constant, parallel.free_length)   # ~7.24 N/mm, 100 mm
+
+force, lengths = parallel.current_system_force(60)
+print(force)                                # ~203.8 N
+print(parallel.spring_forces(60))           # ~117.8 N in a, ~86.0 N in b
+print(parallel.current_system_force(90))    # ~29.4 N: b (80 mm) is not touched yet
+
+total_length, lengths = series.current_spring_length(100)
+print(total_length, lengths)                # ~122.8 mm: ~66.0 mm in a, ~56.7 mm in b
+
+print(parallel.safety_factors(100, 60))     # one factor per spring
+
+parallel.add(c)
+parallel.remove(c)
+```
+
+Assemblies can be **nested** to any depth. `lengths` has one value per direct
+member, so ask the inner assembly to see how it shares its load:
+
+```python
+pair = ParallelSprings(springs=[a, b])
+system = SeriesSprings(springs=[pair, c])    # a and b in parallel, on top of c
+
+force, lengths = system.current_system_force(130)
+print(force)                                 # ~198.3 N
+print(lengths)                               # ~60.7 mm in the pair, ~69.3 mm in c
+print(pair.spring_forces(lengths[0]))        # ~115.5 N in a, ~82.8 N in b
+```
+
+An assembly holds references to its members, not copies: changing `pair`
+afterwards also changes `system`.
+
+#### `OpposingSprings`
+
+`OpposingSprings` (`springcalc.assembly.opposing_spring`) describes a part
+between two springs, such as a centred spool valve:
+
+```
+|--- left --->[part]<--- right ---|
+|<--------- total_length -------->|
+```
+
+A **position** is the distance from the left wall to the part, and forces on
+the part are positive towards the right.
+
+| Member | Description |
+|---|---|
+| `OpposingSprings(left, right, total_length, part_thickness=0 mm, required_safety_factor=None)` | Each side is a `CompressionSpring`, a `SeriesSprings` or a `ParallelSprings`. Raises `ValueError` if the springs don't fit in the space even when solid, or if they would be loose. |
+| `.equilibrium_position` | Where the part rests without external force. |
+| `.equilibrium_force` | Force of each spring at that position (the preload). |
+| `.spring_constant` | Constant around the equilibrium while every spring is working: the sum of both sides. |
+| `.available_length` | Space shared by both springs: `total_length - part_thickness`. |
+| `.position_range` | `(min, max)` positions, where the left and the right spring become solid. |
+| `.net_force(position)` | Force of both springs on the part. |
+| `.spring_forces(position)` / `.spring_lengths(position)` | `(left, right)` forces (both positive) and lengths. |
+| `.position_at_force(external_force)` | Where the part rests under an external force. If it is too high, returns the end of `position_range`. |
+| `.safety_factors(position1, position2)` | Fatigue safety factor of every single spring, left side first, when the part moves between two positions. |
+
+```python
+from springcalc import OpposingSprings
+
+valve = OpposingSprings(left=a, right=b, total_length=140, part_thickness=10)
+print(valve.equilibrium_position, valve.equilibrium_force)   # ~70.3 mm, ~87.4 N
+print(valve.net_force(60))                                   # ~74.8 N, towards the right
+print(valve.position_at_force(50))                           # ~77.2 mm
+print(valve.position_range)                                  # 20 mm to 114 mm
+```
+
+An `OpposingSprings` can't be a member of another assembly.
+
+**What assemblies don't check:** buckling, whether concentric springs fit one
+inside another, and the impact or wear between coils when a spring becomes
+solid. They can't be saved with `save_model` either; save each spring instead.
+
 ### Fatigue analysis (Goodman diagram)
 
 `springcalc.lineal.goodman` implements the modified-Goodman fatigue check
@@ -426,6 +590,32 @@ report.build("spring_report.pdf")
 # ...or straight from an inverse-design result (see Inverse design below)
 SpringPDFReport(result, title="Fitted spring").build("fitted_report.pdf")
 ```
+
+`AssemblyPDFReport` (`springcalc.report.AssemblyPDFReport`, also exported as
+`springcalc.AssemblyPDFReport`) does the same for a whole
+[assembly](#spring-assemblies). It starts with the assembly: a sketch of the
+arrangement, its data, the springs side by side with their safety factors,
+notes on what to look at (springs that become solid, carry no load or miss the
+required factor), the load curves and how the load is shared. Then it includes
+the complete `SpringPDFReport` of **every spring**, at the lengths it really has
+inside the assembly. Your springs and their recorded positions are not modified.
+
+| Method | Description |
+|---|---|
+| `AssemblyPDFReport(assembly, title=None, positions=None, names=None)` | `assembly` is a `SeriesSprings`, `ParallelSprings` or `OpposingSprings`, or an `AssemblyCurveFit`, which adds the required curve to the graph and the *Required vs. calculated load* table. `positions` are the working points in mm (total lengths, or part positions for `OpposingSprings`), at least two; the loads and safety factors are those between the first and the last. By default, the range of the fitted curve or, without one, the whole travel until solid. `names` are the names of the springs, in order. |
+| `.build(output_path)` | Write the PDF to `output_path`; returns the path. |
+
+```python
+from springcalc import AssemblyPDFReport
+
+# `system` and `fit` come from the assembly examples
+AssemblyPDFReport(system, title="Valve springs", positions=[190, 170, 150, 130],
+                  names=["Outer", "Inner", "Base"]).build("assembly_report.pdf")
+AssemblyPDFReport(fit, title="Fitted assembly").build("fitted_assembly_report.pdf")
+```
+
+Set `positions` to the real working range: with the default one the springs are
+compressed until solid, which gives the lowest possible safety factors.
 
 `SupplierSpecSheet` (`springcalc.report.SupplierSpecSheet`, also exported as
 `springcalc.SupplierSpecSheet`) produces a shorter manufacturing spec-sheet
@@ -598,7 +788,9 @@ animator.create_gif(max_deflection=25 * ureg.mm, output_path="compression.gif")
 
 `springcalc.inverse_calc` works backwards from a target spring *rate* or a
 target force-displacement *curve* to a buildable geometry, instead of
-computing properties from geometry you already chose. All four designers can
+computing properties from geometry you already chose. It can also
+[fit a whole assembly](#fitting-an-assembly-to-a-force-displacement-curve) to a
+curve. All four designers can
 be imported from `springcalc.inverse_calc`; the first three are also exported
 from the top-level `springcalc` package. Their input/result classes
 (`Requirements`, `CompressionCurveRequirements`, the `...Design` results) and
@@ -699,9 +891,9 @@ re-fit before the final design is rebuilt with the real, general
 
 | Member | Description |
 |---|---|
-| `CompressionCurveRequirements(material, safety_factor, csv_path)` | Design brief: `csv_path` is a CSV with `displacement`,`load` columns (mm, N) — `displacement` is travel from the free length, not an absolute position. |
+| `CompressionCurveRequirements(material, safety_factor, csv_path)` | Design brief: `csv_path` is a CSV with `displacement`,`load` columns (mm, N; `load` can also be called `force`) — `displacement` is travel from the free length, not an absolute position. |
 | `load_target_curve(csv_path)` | Module function: reads and sorts the target curve; returns `(displacement, load)` numpy arrays. |
-| `ConicalCurveCompressionSpringInverseDesigner(requirements, type_of_end="open_ground", spring_index_bounds=(4.5, 12.0), wire_diameter_bounds=(0.3, 10.0), diameter_bounds=(3.0, 150.0), pitch_bounds=(0.3, 40.0), free_length_margin=(1.05, 3.0), min_coils=2.0, safety_factor_weight=1.0, penalty_weight=0.05, search_num_points=60, search_steps=60, final_num_points=500, final_steps=500, maxiter=60, popsize=15, seed=None, number_cycles=1_000_000, shot_peening=False)` | Construct the designer. `seed` makes the regression reproducible. |
+| `ConicalCurveCompressionSpringInverseDesigner(requirements, type_of_end="open_ground", spring_index_bounds=(4.5, 12.0), wire_diameter_bounds=(0.3, 10.0), diameter_bounds=(3.0, 150.0), pitch_bounds=(0.3, 40.0), free_length_margin=(1.05, 3.0), min_coils=2.0, safety_factor_weight=1.0, penalty_weight=0.05, search_num_points=60, search_steps=60, final_num_points=500, final_steps=500, maxiter=60, popsize=15, seed=None, number_cycles=1_000_000, shot_peening=False, max_solid_length=None)` | Construct the designer. `seed` makes the regression reproducible. `max_solid_length` (mm or a `Quantity`) limits the solid length; raises `ValueError` if no design meets it. |
 | `.design()` | Runs the regression and returns a `ConicalCurveInverseDesign`. |
 | `ConicalCurveInverseDesign.spring` | The winning, fully built `CompressionSpringGeneral`. |
 | `.wire_diameter` / `.diameter_start` / `.diameter_end` / `.pitch_start` / `.pitch_end` / `.free_length` / `.nr_coils` / `.solid_length` | Resulting geometry, as `Quantity`/`float`. |
@@ -743,7 +935,7 @@ whenever a simple taper already fits the target curve.
 
 | Member | Description |
 |---|---|
-| `GeneralCompressionSpringInverseDesigner(requirements, type_of_end="open_ground", num_control_points=4, spring_index_bounds=(4.5, 12.0), wire_diameter_bounds=(0.3, 10.0), diameter_bounds=(3.0, 150.0), pitch_bounds=(0.3, 40.0), free_length_margin=(1.05, 3.0), min_coils=2.0, safety_factor_weight=1.0, penalty_weight=0.05, search_num_points=20, search_steps=15, final_num_points=500, final_steps=500, maxiter=15, popsize=6, polish_maxiter=60, seed=None, workers=1, number_cycles=1_000_000, shot_peening=False)` | Construct the designer with the same `CompressionCurveRequirements` used by the conical curve designer. `workers` parallelizes the global search across processes (default 1). |
+| `GeneralCompressionSpringInverseDesigner(requirements, type_of_end="open_ground", num_control_points=4, spring_index_bounds=(4.5, 12.0), wire_diameter_bounds=(0.3, 10.0), diameter_bounds=(3.0, 150.0), pitch_bounds=(0.3, 40.0), free_length_margin=(1.05, 3.0), min_coils=2.0, safety_factor_weight=1.0, penalty_weight=0.05, search_num_points=20, search_steps=15, final_num_points=500, final_steps=500, maxiter=15, popsize=6, polish_maxiter=60, seed=None, workers=1, number_cycles=1_000_000, shot_peening=False, max_solid_length=None)` | Construct the designer with the same `CompressionCurveRequirements` used by the conical curve designer. `workers` parallelizes the global search across processes (default 1). `max_solid_length` (mm or a `Quantity`) limits the solid length; raises `ValueError` if no design meets it. |
 | `.design()` | Runs the regression and returns a `GeneralCurveInverseDesign`. |
 | `GeneralCurveInverseDesign.spring` | The winning, fully built `CompressionSpringGeneral`. |
 | `.diameter_control_points` / `.pitch_control_points` / `.control_positions` | The fitted profile's control values (`Quantity` arrays) and the axial positions (`Quantity`, mm) they sit at — there's no single start/end pair for a general shape. |
@@ -770,6 +962,57 @@ print(result.curve_rmse, result.curve_rmse_relative)
 print(result.diameter_control_points, result.pitch_control_points)
 print(result.diameter_at(result.free_length / 2))
 ```
+
+#### Fitting an assembly to a force-displacement curve
+
+`fit_assembly_to_curve` (`springcalc.inverse_calc.assembly_curve_fit`, also
+exported from `springcalc`) adjusts the springs of an
+[assembly](#spring-assemblies) so that its load curve follows a target one.
+You choose the arrangement and a starting set of springs; the material and end
+type of each spring are kept.
+
+What is adjusted depends on the assembly's `required_safety_factor`:
+
+- **Not set:** only the number of coils and the free length of each spring.
+  The wire and mean diameters stay as they are, and stress is not limited.
+- **Set:** the wire diameter (standard sizes) and the mean diameter are chosen
+  too. The curve is first fitted with ideal springs to find the constant and
+  the forces each one needs; `CompressionSpringInverseDesigner` then tries every
+  standard wire, designs below the required factor are discarded, and the one
+  with the mean diameter closest to the original is kept (or the shortest when
+  solid, if those don't fit). Finally, the curve is fitted again and the
+  factors are checked on the real springs. A nested assembly can have its own
+  factor; otherwise it takes the one of the assembly that contains it.
+
+| Member | Description |
+|---|---|
+| `fit_assembly_to_curve(assembly, csv_path, coils_bounds=(3.0, 30.0), max_free_length=None, preloaded=None, maxiter=300, popsize=15, seed=0)` | Returns an `AssemblyCurveFit`; `assembly` is not modified. The CSV has `displacement` (mm) and `load` or `force` (N) columns. The displacement starts at the free length or, for `OpposingSprings`, at the equilibrium position (and the load is the external force). `max_free_length` (mm) defaults to three times the longest of the springs and the target displacement. `preloaded` also fits an initial compression; by default, only if the curve starts at zero displacement with a load. Raises `ValueError` if no valid design is found. |
+| `AssemblyCurveFit.assembly` | New assembly, of the same type, with the fitted springs. |
+| `.curve_rmse` / `.curve_rmse_relative` | RMSE between both curves (`Quantity` in N), and relative to the maximum target load. |
+| `.safety_factors` | Fatigue safety factor of every single spring along the curve. |
+| `.initial_travel` | Compression at zero displacement (0 mm unless `preloaded`). |
+| `.target_displacement` / `.target_load` / `.simulated_load` | Target curve and fitted loads, as numpy arrays. |
+| `.get_curve_graph(show=False)` | Target and fitted curves; returns a base64 PNG. |
+
+```python
+from springcalc import ParallelSprings, SeriesSprings, fit_assembly_to_curve
+
+# a, b and c are the springs of the Spring assemblies example
+system = SeriesSprings(springs=[ParallelSprings(springs=[a, b]), c],
+                       required_safety_factor=1.5)
+fit = fit_assembly_to_curve(system, "target_curve.csv")   # displacement,load columns (mm, N)
+
+print(fit.curve_rmse_relative)    # e.g. 0.02 -> 2 % of the maximum load
+print(fit.safety_factors)         # all of them >= 1.5
+pair, base = fit.assembly.springs
+print(base.wire_diameter, base.mean_diameter, base.nr_coils, base.free_length)
+```
+
+An assembly can only bend its curve where a spring joins or becomes solid, so
+a very progressive target needs more springs, or a
+[conical spring](#conical-tapered-spring-fit-to-a-full-force-displacement-curve).
+Several sets of springs can give the same curve; the result is the one closest
+to the springs you started from.
 
 ### Other helpers
 

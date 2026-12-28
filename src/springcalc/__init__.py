@@ -2,6 +2,7 @@
 
 Main public API:
     - CompressionSpring, ExtensionSpring, TorsionSpring: calculations per spring type.
+    - SeriesSprings, ParallelSprings, OpposingSprings: groups of compression springs.
     - Material, get_available_materials: material data.
     - GoodmanData, GoodmanAnalyzer, Goodman: fatigue analysis (Goodman diagram).
 """
@@ -11,6 +12,9 @@ from springcalc.lineal.compresion import (CompressionSpring,
 from springcalc.lineal.generic_compression import CompressionSpringGeneral
 from springcalc.lineal.extension import ExtensionSpring
 from springcalc.lineal.torsion import TorsionSpring
+from springcalc.assembly.series_spring import SeriesSprings
+from springcalc.assembly.parallel_spring import ParallelSprings
+from springcalc.assembly.opposing_spring import OpposingSprings
 from springcalc.lineal.animation import CompressionAnimator
 from springcalc.lineal.goodman import Goodman, GoodmanAnalyzer, GoodmanData
 from springcalc.pymodels.material import Material, get_available_materials, get_materials_dataframe
@@ -26,6 +30,7 @@ from springcalc.pymodels.wire_characteristics import get_wire_tolerance, get_RMa
 from springcalc.plots.goodman_diagram import generate_goodman_diagram
 from springcalc.report import (
     SpringPDFReport,
+    AssemblyPDFReport,
     SupplierSpecSheet,
     spring_geometry_to_dict,
     spring_geometry_to_json,
@@ -54,6 +59,10 @@ from springcalc.inverse_calc.conical_comp_inv import (
 from springcalc.inverse_calc.conical_curve_comp_inv import (
     ConicalCurveCompressionSpringInverseDesigner,
 )
+from springcalc.inverse_calc.assembly_curve_fit import (
+    AssemblyCurveFit,
+    fit_assembly_to_curve,
+)
 __version__ = _version("springcalc")
 
 __all__ = [
@@ -61,6 +70,9 @@ __all__ = [
     "CompressionSpringGeneral",
     "ExtensionSpring",
     "TorsionSpring",
+    "SeriesSprings",
+    "ParallelSprings",
+    "OpposingSprings",
     "CompressionAnimator",
     "Material",
     "get_available_materials",
@@ -78,6 +90,7 @@ __all__ = [
     "Goodman",
     "generate_goodman_diagram",
     "SpringPDFReport",
+    "AssemblyPDFReport",
     "SupplierSpecSheet",
     "spring_geometry_to_dict",
     "spring_geometry_to_json",
@@ -96,5 +109,7 @@ __all__ = [
     "CompressionSpringInverseDesigner",
     "ConicalCompressionSpringInverseDesigner",
     "ConicalCurveCompressionSpringInverseDesigner",
+    "AssemblyCurveFit",
+    "fit_assembly_to_curve",
     "__version__",
 ]

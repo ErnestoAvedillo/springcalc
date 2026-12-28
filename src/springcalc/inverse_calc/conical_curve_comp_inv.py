@@ -73,10 +73,14 @@ class CompressionCurveRequirements:
 
 def load_target_curve(csv_path: str) -> tuple:
     """Read a `displacement,load` CSV (mm, N) and return sorted arrays.
+    The load column can also be called `force`.
     `displacement` is travel from the free (unloaded) length, i.e.
     free_length - length -- so it doesn't depend on the (not yet known)
     free length the way an absolute position would."""
     df = pd.read_csv(csv_path)
+    df.columns = df.columns.str.strip()
+    if "load" not in df.columns:
+        df = df.rename(columns={"force": "load"})
     missing = {"displacement", "load"} - set(df.columns)
     if missing:
         raise ValueError(f"CSV at {csv_path} is missing required column(s): {sorted(missing)}")

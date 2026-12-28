@@ -125,7 +125,7 @@ class WireCharacteristics(BaseModel):
 
     def __str__(self):
         return (f"Material: {self.material.material_name}, "
-                f"Wire Diameter: {self.wire_diameter} mm, "
+                f"Wire Diameter: {self.wire_diameter}, "
                 f"Diameter Tolerance: {self.diameter_tolerance} mm, "
                 f"RMa Min: {self.RMa_min} MPa, "
                 f"RMa Max: {self.RMa_max} MPa")

@@ -184,10 +184,10 @@ class GoodmanAnalyzer:
         kₐ = {self.k_a:.3f}
         k_b = {self.k_b:.3f}
         k_c = {self.k_c:.3}
-        Sut = {self.Ssu:.1f} MPa
-        Se = {self.Sse:.1f} MPa
-        Sy = {self.Ssy:.1f} MPa
-        Sf = {self.Ssf:.1f} MPa
+        Ssu = {float(self.Ssu):.1f} MPa
+        Se = {float(self.Sse):.1f} MPa
+        Sy = {float(self.Ssy):.1f} MPa
+        Sf = {float(self.Ssf):.1f} MPa
         Security factor: {self.calculate_safety_factor(sigma_max, sigma_min):.2f}"""
 
             ax.text(0.02, 0.98, info_text, transform=ax.transAxes,

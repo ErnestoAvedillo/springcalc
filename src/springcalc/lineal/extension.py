@@ -267,8 +267,6 @@ class ExtensionSpring(LinealSpring):
         return self.pitch
 
     def calculate_wire_length(self):
-        print(f"Calculating wire length with mean_diameter={self.mean_diameter}, pitch={self.pitch}, nr_coils={self.nr_coils}")
-        print(f"Formula used: wire_length = {self.nr_coils * sqrt((pi * self.mean_diameter) ** 2 + self.pitch**2)}")
         self.wire_length = self.nr_coils * sqrt((pi * self.mean_diameter) ** 2 + self.pitch**2)
         return self.wire_length
 
@@ -307,7 +305,6 @@ class ExtensionSpring(LinealSpring):
             raise ValueError("For an extension spring, the calculation length cannot be smaller than the free length")
 
         extension = (length - self.length_btw_hooks.magnitude) * ureg.mm
-        print(f"Calculating load at position with initial_force={self.initial_force}, spring_constant={self.spring_constant}, extension={extension}")
         load = self.initial_force + self.spring_constant * extension
         return load
 
@@ -317,7 +314,7 @@ class ExtensionSpring(LinealSpring):
             stress = (8 * self.mean_diameter * load) / (3.1416 * self.wire_diameter**3) * self.wahl_factor
             return stress
         except ValueError as e:
-            raise ValueError(f"Error calculating stress at position {length}: {e}")
+            raise ValueError(f"Error calculating stress at position {load}: {e}")
 
     def calculate_outer_diameter_at_position(self, length: float):
         self.position_length = length

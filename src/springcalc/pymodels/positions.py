@@ -44,9 +44,9 @@ class LinearPosition(BaseModel):
         return v
 
     def __str__(self):
-        return (f"Position: {self.position} mm, "
-                f"Travel={self.travel} mm, "
-                f"Load={self.load} N")
+        return (f"Position: {self.position}, "
+                f"Travel={self.travel}, "
+                f"Load={self.load}")
 
 class AngularPosition(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -88,9 +88,9 @@ class AngularPosition(BaseModel):
         return v
 
     def __str__(self):
-        return (f"Position={self.position} degrees, "
-                f"Deformation={self.travel} degrees, "
-                f"Load={self.load} Nmm")
+        return (f"Position={self.position}, "
+                f"Deformation={self.travel}, "
+                f"Load={self.load}")
 
 class LinearLoadPosition(LinearPosition):
     stress: Optional[Quantity] = None
@@ -130,9 +130,9 @@ class LinearLoadPosition(LinearPosition):
         return v
 
     def __str__(self):
-        return (f"Stress={self.stress} MPa, "
-                f"Outer Diameter={self.outer_diameter} mm, "
-                f"Inner Diameter={self.inner_diameter} mm")
+        return (f"Stress={self.stress}, "
+                f"Outer Diameter={self.outer_diameter}, "
+                f"Inner Diameter={self.inner_diameter}")
 
 class AngularLoadPosition(AngularPosition):
     stress: Optional[Quantity] = None
@@ -172,9 +172,9 @@ class AngularLoadPosition(AngularPosition):
         return v
 
     def __str__(self):
-        return (f"Stress={self.stress} MPa, "
-                f"Outer Diameter={self.outer_diameter} mm, "
-                f"Inner Diameter={self.inner_diameter} mm")
+        return (f"Stress={self.stress}, "
+                f"Outer Diameter={self.outer_diameter}, "
+                f"Inner Diameter={self.inner_diameter}")
 
 class LinearPositionsTable(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -209,12 +209,12 @@ class LinearPositionsTable(BaseModel):
                 return "No positions recorded."
             result = "Positions table:\n"
             for idx, pos in enumerate(self.positions, start=1):
-                result += (f"Position {idx}: Load={pos.load} N,\n"
-                            f"  Stress={pos.stress} MPa,\n"
-                            f"  Deformation={pos.position} mm/mm,\n"
-                            f"  Travel={pos.travel} mm/mm,\n"
-                            f"  Outer Diameter={pos.outer_diameter} mm,\n"
-                            f"  Inner Diameter={pos.inner_diameter} mm\n")
+                result += (f"Position {idx}: Load={pos.load},\n"
+                            f"  Stress={pos.stress},\n"
+                            f"  Position={pos.position},\n"
+                            f"  Travel={pos.travel},\n"
+                            f"  Outer Diameter={pos.outer_diameter},\n"
+                            f"  Inner Diameter={pos.inner_diameter}\n")
             return result
 
 class AngularPositionsTable(BaseModel):
@@ -250,11 +250,11 @@ class AngularPositionsTable(BaseModel):
             return "No positions recorded."
         result = "Positions table:\n"
         for idx, pos in enumerate(self.positions, start=1):
-            result += (f"Position {idx}: Load={pos.load} Nmm,\n"
-                        f"  Stress={pos.stress} MPa,\n"
-                        f"  Deformation={pos.position} mm/mm,\n"
-                        f"  Travel={pos.travel} mm/mm,\n"
-                        f"  Outer Diameter={pos.outer_diameter} mm,\n"
-                        f"  Inner Diameter={pos.inner_diameter} mm\n")
+            result += (f"Position {idx}: Load={pos.load},\n"
+                        f"  Stress={pos.stress},\n"
+                        f"  Position={pos.position},\n"
+                        f"  Travel={pos.travel},\n"
+                        f"  Outer Diameter={pos.outer_diameter},\n"
+                        f"  Inner Diameter={pos.inner_diameter}\n")
 
         return result
