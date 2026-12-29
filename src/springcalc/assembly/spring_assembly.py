@@ -5,34 +5,40 @@ import numpy as np
 from pint import Quantity
 from pydantic import BaseModel, Field, model_validator
 from ..lineal.compresion import CompressionSpring as CS
+from ..lineal.generic_compression import CompressionSpringGeneral as CSG
 from ..lineal.goodman import GoodmanAnalyzer, GoodmanData
 from ..pymodels.units import ureg
 
 LENGTH_TOLERANCE = 1e-6  # mm, absorbs floating point noise at the curve ends
+
+SingleSpring = Union[CS, CSG]
 
 
 class SpringAssembly(BaseModel, ABC):
     """Group of compression springs. Each member can be a spring or another
     assembly. Plain numbers are taken as mm and N.
 
-    Every member is described by its load curve: straight segments between
-    points where a spring starts working or becomes solid. An assembly only
-    combines the curves of its members, so they can be nested freely.
+    Every member is described by its load curve, made of straight segments. A
+    CompressionSpring needs only one, from free to solid; the curve of a
+    CompressionSpringGeneral is the simulated one, which gets stiffer as its
+    coils touch. An assembly only combines the curves of its members, so they
+    can be nested freely.
 
     `required_safety_factor` is a design requirement for every spring, used
     when the assembly is fitted to a curve. `safety_factors` calculates the
     real ones."""
-    springs: list[Union[CS, "SpringAssembly"]] = Field(min_length=1)
+    springs: list[Union[CS, CSG, "SpringAssembly"]] = Field(min_length=1)
     required_safety_factor: Optional[float] = Field(default=None, gt=0)
 
     @staticmethod
     def _check_spring(spring):
         if isinstance(spring, SpringAssembly):
             return  # its own springs were checked when they were added
-        if not isinstance(spring, CS):
-            raise ValueError("Every spring must be a CompressionSpring or an assembly.")
-        if spring.spring_constant.magnitude <= 0:
-            raise ValueError("Every spring must have its geometry defined.")
+        if not isinstance(spring, SingleSpring):
+            raise ValueError("Every spring must be a CompressionSpring, a CompressionSpringGeneral or an assembly.")
+        if spring.spring_constant.magnitude <= 0 or spring.solid_length.magnitude <= 0:
+            hint = " Call calculate_spring_properties() after set_geometry()." if isinstance(spring, CSG) else ""
+            raise ValueError("Every spring must have its geometry defined." + hint)
 
     @model_validator(mode='after')
     def validate_springs(self):
@@ -45,7 +51,7 @@ class SpringAssembly(BaseModel, ABC):
         return self is assembly or any(
             s._contains(assembly) for s in self.springs if isinstance(s, SpringAssembly))
 
-    def add(self, spring: Union[CS, "SpringAssembly"]) -> None:
+    def add(self, spring: Union[CS, CSG, "SpringAssembly"]) -> None:
         """Add a spring or another assembly."""
         # list.append does not trigger pydantic validation
         self._check_spring(spring)
@@ -53,7 +59,7 @@ class SpringAssembly(BaseModel, ABC):
             raise ValueError("An assembly cannot contain itself.")
         self.springs.append(spring)
 
-    def remove(self, spring: Union[CS, "SpringAssembly"]) -> None:
+    def remove(self, spring: Union[CS, CSG, "SpringAssembly"]) -> None:
         """Remove a direct member. Pass the same object that was added."""
         # list.remove compares values, so it could take out an identical spring
         for i, member in enumerate(self.springs):
@@ -68,7 +74,8 @@ class SpringAssembly(BaseModel, ABC):
     @property
     @abstractmethod
     def spring_constant(self) -> Quantity:
-        """Equivalent constant while every spring is working."""
+        """Equivalent constant while every spring is working. For a
+        CompressionSpringGeneral, the one it has before its coils touch."""
 
     @property
     @abstractmethod
@@ -98,10 +105,28 @@ class SpringAssembly(BaseModel, ABC):
             return spring._combine_curves([spring._member_curve(s, spring_curve) for s in spring.springs])
         if spring_curve is not None:
             return spring_curve(spring)
+        if isinstance(spring, CSG):
+            return SpringAssembly._simulated_curve(spring)
         free = spring.free_length.to('mm').magnitude
         solid = spring.solid_length.to('mm').magnitude
         constant = spring.spring_constant.to('N/mm').magnitude
         return np.array([0.0, constant * (free - solid)]), np.array([free, solid])
+
+    @staticmethod
+    def _simulated_curve(spring: CSG) -> tuple[np.ndarray, np.ndarray]:
+        """Load curve of a variable-geometry spring, cut at its solid length."""
+        free = spring.free_length.to('mm').magnitude
+        solid = spring.solid_length.to('mm').magnitude
+        travel, forces = spring._get_load_curve()  # it already includes the preload
+        inside = travel < free - solid
+        lengths = np.append(free - travel[inside], solid)
+        forces = np.append(forces[inside], np.interp(free - solid, travel, forces))
+        if forces[0] > 0:
+            # A preloaded spring does not move until the force exceeds its
+            # preload, and gives no force to a plate that does not reach it
+            lengths[0] = free - LENGTH_TOLERANCE
+            forces, lengths = np.insert(forces, 0, 0.0), np.insert(lengths, 0, free)
+        return forces, lengths
 
     @staticmethod
     def _length_at(curve, force):
@@ -140,6 +165,9 @@ class SpringAssembly(BaseModel, ABC):
         """Fatigue safety factor of a spring working between two forces (N)."""
         data = GoodmanData(material=spring.material, wire_diameter=spring.wire_diameter,
                            load_type='torsion', number_cycles=int(spring.number_cycles))
+        if isinstance(spring, CSG):  # its wire always carries at least the preload
+            preload = spring.initial_force.to('N').magnitude
+            force1, force2 = max(force1, preload), max(force2, preload)
         stresses = [spring.calculate_stress_at_position(force * ureg.N) for force in (force1, force2)]
         analyzer = GoodmanAnalyzer(data, shot_peening=spring.shot_peening)
         return float(analyzer.calculate_safety_factor(max(stresses), min(stresses)))

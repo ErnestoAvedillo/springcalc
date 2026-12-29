@@ -355,7 +355,7 @@ print(result["analysis"]["safety_factor"])
 
 ### Spring assemblies
 
-`springcalc.assembly` calculates several `CompressionSpring`s working together
+`springcalc.assembly` calculates several compression springs working together
 as if they were a single one: the force at a length, the length under a force,
 the share of the load each spring carries, and its fatigue safety factor. All
 the classes are also exported from `springcalc`.
@@ -377,6 +377,16 @@ assembly is made of straight segments:
 - in **opposing** springs, a spring that reaches its free length loses contact
   with the part.
 
+The three classes accept both `CompressionSpring` and
+`CompressionSpringGeneral` (conical, variable pitch...), mixed as needed. For
+the second one:
+
+- call `calculate_spring_properties()` before adding it;
+- its real load curve is used, which gets stiffer as the coils touch, so
+  `.spring_constant` is only valid at the start of the travel;
+- with an `initial_force`, it doesn't move until the force exceeds that preload;
+- `fit_assembly_to_curve` doesn't adjust it, and raises `ValueError`.
+
 Lengths, positions and forces can be plain numbers (mm, N) or `Quantity`
 values, and results are always `Quantity`. The examples below use these three
 springs:
@@ -396,6 +406,18 @@ b = make_spring(2.0, 20, 80)    # 4.30 N/mm, solid at 16 mm
 c = make_spring(3.0, 30, 100)   # 6.45 N/mm, solid at 24 mm
 ```
 
+With a conical spring:
+
+```python
+from springcalc import CompressionSpringGeneral, ParallelSprings, ureg
+
+cone = CompressionSpringGeneral(Material(material_name="SL"), 3)
+cone.set_geometry(f_mean_diameter=lambda h: 40 * ureg.mm - 0.25 * h,   # 40 to 20 mm
+                  f_pitch=lambda h: 10 * ureg.mm, free_length=80 * ureg.mm)
+cone.calculate_spring_properties()
+mixed = ParallelSprings(springs=[a, cone])
+```
+
 #### `SpringAssembly`, `SeriesSprings` and `ParallelSprings`
 
 `SpringAssembly` (`springcalc.assembly.spring_assembly`) is the abstract base
@@ -405,7 +427,7 @@ same members:
 
 | Member | Description |
 |---|---|
-| `SeriesSprings(springs, required_safety_factor=None)` / `ParallelSprings(springs, required_safety_factor=None)` | `springs` is a list with at least one `CompressionSpring` (with its geometry already set) or another `SeriesSprings`/`ParallelSprings`. `required_safety_factor` is a design requirement for [`fit_assembly_to_curve`](#fitting-an-assembly-to-a-force-displacement-curve); it doesn't affect any other calculation. |
+| `SeriesSprings(springs, required_safety_factor=None)` / `ParallelSprings(springs, required_safety_factor=None)` | `springs` is a list with at least one `CompressionSpring` or `CompressionSpringGeneral` (with its geometry already set) or another `SeriesSprings`/`ParallelSprings`. `required_safety_factor` is a design requirement for [`fit_assembly_to_curve`](#fitting-an-assembly-to-a-force-displacement-curve); it doesn't affect any other calculation. |
 | `.spring_constant` | Equivalent constant while every spring is working and none is solid. |
 | `.free_length` | Length without load: the sum in series, the longest spring in parallel. |
 | `.solid_length` | Minimum length: the sum in series; in parallel, the largest one, since the first spring to become solid stops the rest. |
@@ -470,7 +492,7 @@ the part are positive towards the right.
 
 | Member | Description |
 |---|---|
-| `OpposingSprings(left, right, total_length, part_thickness=0 mm, required_safety_factor=None)` | Each side is a `CompressionSpring`, a `SeriesSprings` or a `ParallelSprings`. Raises `ValueError` if the springs don't fit in the space even when solid, or if they would be loose. |
+| `OpposingSprings(left, right, total_length, part_thickness=0 mm, required_safety_factor=None)` | Each side is a `CompressionSpring`, a `CompressionSpringGeneral`, a `SeriesSprings` or a `ParallelSprings`. Raises `ValueError` if the springs don't fit in the space even when solid, or if they would be loose. |
 | `.equilibrium_position` | Where the part rests without external force. |
 | `.equilibrium_force` | Force of each spring at that position (the preload). |
 | `.spring_constant` | Constant around the equilibrium while every spring is working: the sum of both sides. |

@@ -42,6 +42,7 @@ from .lineal_comp_inv import CompressionSpringInverseDesigner, Requirements
 from ..assembly.opposing_spring import OpposingSprings
 from ..assembly.spring_assembly import LENGTH_TOLERANCE, SpringAssembly
 from ..lineal.compresion import CompressionSpring
+from ..lineal.generic_compression import CompressionSpringGeneral
 from ..lineal.constants import COMPRESSION_END_FACTORS
 from ..lineal.plotting import interactive_backend
 from ..pymodels.units import ureg
@@ -104,6 +105,9 @@ def _find_springs(assembly: Assembly) -> list:
     several places is a single one, so it stays the same everywhere."""
     found = {}
     for member in _members(assembly):
+        if isinstance(member, CompressionSpringGeneral):
+            raise ValueError("fit_assembly_to_curve only adjusts CompressionSpring members, "
+                             "not CompressionSpringGeneral.")
         springs = [member] if isinstance(member, CompressionSpring) else _find_springs(member)
         found.update((id(spring), spring) for spring in springs)
     return list(found.values())
@@ -398,7 +402,7 @@ def fit_assembly_to_curve(assembly: Assembly, csv_path,
 
     Args:
         assembly: SeriesSprings, ParallelSprings (nested or not) or
-            OpposingSprings. It is not modified.
+            OpposingSprings, made only of CompressionSpring. It is not modified.
         csv_path: CSV with `displacement` (mm) and `load` or `force` (N) columns. The
             displacement starts at the free length; for OpposingSprings, at
             the equilibrium position, and the load is the external force.

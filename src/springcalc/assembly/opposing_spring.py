@@ -5,6 +5,7 @@ from pint import Quantity
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .spring_assembly import LENGTH_TOLERANCE, SpringAssembly
 from ..lineal.compresion import CompressionSpring as CS
+from ..lineal.generic_compression import CompressionSpringGeneral as CSG
 from ..pymodels.units import ureg
 
 
@@ -18,10 +19,11 @@ class OpposingSprings(BaseModel):
     that is, the space left for the left spring. Forces on the part are
     positive towards the right. Plain numbers are taken as mm and N.
 
-    Each side can be a spring or another assembly."""
+    Each side can be a spring (also a CompressionSpringGeneral) or another
+    assembly."""
     model_config = ConfigDict(arbitrary_types_allowed=True, validate_assignment=True)
-    left: Union[CS, SpringAssembly]
-    right: Union[CS, SpringAssembly]
+    left: Union[CS, CSG, SpringAssembly]
+    right: Union[CS, CSG, SpringAssembly]
     total_length: Quantity
     part_thickness: Quantity = 0.0 * ureg.mm
     required_safety_factor: Optional[float] = Field(default=None, gt=0)  # design requirement, see SpringAssembly

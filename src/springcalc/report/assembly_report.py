@@ -22,8 +22,10 @@ from .pdf_report import BasePDFReport, SpringPDFReport, _fmt
 from ..assembly.opposing_spring import OpposingSprings
 from ..assembly.parallel_spring import ParallelSprings
 from ..assembly.series_spring import SeriesSprings
-from ..assembly.spring_assembly import SpringAssembly
+from ..assembly.spring_assembly import SingleSpring, SpringAssembly
 from ..lineal.compresion import CompressionSpring
+from ..lineal.generic_compression import CompressionSpringGeneral
+from ..pymodels.positions import LinearPositionsTable
 from ..pymodels.units import ureg
 
 _ASSEMBLY_NAMES = {SeriesSprings: "Series", ParallelSprings: "Parallel", OpposingSprings: "Opposing"}
@@ -124,18 +126,27 @@ class AssemblyPDFReport(BasePDFReport):
 
     @staticmethod
     def _spring_length(spring, load) -> float:
-        free, solid = (value.to("mm").magnitude for value in (spring.free_length, spring.solid_length))
-        return max(free - load / spring.spring_constant.to("N/mm").magnitude, solid)
+        return float(SpringAssembly._length_at(SpringAssembly._member_curve(spring), load))
 
-    def _spring_at_work(self, spring, loads) -> CompressionSpring:
+    @staticmethod
+    def _outer_diameter(spring):
+        """Outer diameter of the free spring, or of its largest coil."""
+        mean = (spring.f_mean_diameter(spring.largest_coil_height())
+                if isinstance(spring, CompressionSpringGeneral) else spring.mean_diameter)
+        return mean + spring.wire_diameter
+
+    def _spring_at_work(self, spring, loads) -> SingleSpring:
         """Copy of a spring (the original is not modified) whose load
         positions are the ones it has inside the assembly."""
-        copy = CompressionSpring(spring.material, spring.wire_diameter,
-                                 type_of_end=spring.type_of_end, coating=spring.coating)
-        copy.number_cycles = spring.number_cycles
-        copy.shot_peening = spring.shot_peening
-        copy.set_geometry(mean_diameter=spring.mean_diameter, nr_coils=spring.nr_coils,
-                          free_length=spring.free_length)
+        if isinstance(spring, CompressionSpringGeneral):
+            copy = spring.model_copy(update={"positions": LinearPositionsTable()})
+        else:
+            copy = CompressionSpring(spring.material, spring.wire_diameter,
+                                     type_of_end=spring.type_of_end, coating=spring.coating)
+            copy.number_cycles = spring.number_cycles
+            copy.shot_peening = spring.shot_peening
+            copy.set_geometry(mean_diameter=spring.mean_diameter, nr_coils=spring.nr_coils,
+                              free_length=spring.free_length)
         lengths = [max(self._spring_length(copy, load), copy.solid_length.to("mm").magnitude) for load in loads]
         for length in sorted(set(np.round(lengths, 6)), reverse=True):
             # Rounding must not push the length out of the limits of the spring
@@ -159,7 +170,7 @@ class AssemblyPDFReport(BasePDFReport):
         names = iter(self.names)
 
         def draw(member, x, y, width, height):
-            if isinstance(member, CompressionSpring):
+            if isinstance(member, SingleSpring):
                 axis.add_patch(Rectangle((x, y), width, height, facecolor="#d6e4f0", edgecolor="#2c3e50"))
                 axis.text(x + width / 2, y + height / 2, next(names), ha="center", va="center", fontsize=9)
                 return
@@ -246,7 +257,7 @@ class AssemblyPDFReport(BasePDFReport):
         for name, spring, loads, factor in zip(self.names, self.springs, self.loads.T, self.safety_factors):
             rows.append([Paragraph(name, self.styles["BodyText"]), spring.material.material_name,
                          _fmt(spring.wire_diameter.to("mm").magnitude, 2),
-                         _fmt((spring.mean_diameter + spring.wire_diameter).to("mm").magnitude, 2),
+                         _fmt(self._outer_diameter(spring).to("mm").magnitude, 2),
                          _fmt(spring.nr_coils, 2),
                          _fmt(spring.free_length.to("mm").magnitude, 1),
                          _fmt(spring.solid_length.to("mm").magnitude, 1),
@@ -281,7 +292,7 @@ class AssemblyPDFReport(BasePDFReport):
         members = [assembly.left, assembly.right] if isinstance(assembly, OpposingSprings) else assembly.springs
         factors = []
         for member in members:
-            factors += [required] if isinstance(member, CompressionSpring) else cls._required_factors(member, required)
+            factors += [required] if isinstance(member, SingleSpring) else cls._required_factors(member, required)
         return factors
 
     def _build_loads(self):
